@@ -1,8 +1,9 @@
 /**
  * The same invitation, gloved hand, face cues and planted boots as Chora
- * 1.0.1 (duet.mjs, companions/lantern-greeting.mjs, lantern-motion.mjs,
- * shots/cast/mantle.mjs). Joy supplies a flat, tilting deck and a closer
- * side view. No second passenger model, retarget or hidden idle animation.
+ * 1.0.1 under preview/ (duet.mjs, companions/greeting.mjs,
+ * companions/motion.mjs, shots/cast/mantle.mjs and shots/cast/carry.mjs).
+ * Joy supplies a flat, tilting deck and a closer side view. No second
+ * passenger model, retarget or hidden idle animation.
  *
  * MIT License
  *

@@ -23,10 +23,19 @@ function translate(lang){
   for(const node of document.querySelectorAll('[data-label]'))node.textContent=words[lang][node.dataset.label]
   canvas.setAttribute('aria-label',words[lang].diagram)
   language.lang=next
-  language.textContent=next==='zh'?'中文':'English'
+  language.title=next==='zh'?'中文':'English'
+  language.setAttribute('aria-label',language.title)
+  language.textContent=next==='zh'?'中':'EN'
 }
 translate(new URLSearchParams(location.search).get('lang')==='en'?'en':'zh')
 language.onclick=()=>translate(language.lang)
+// Pointer clicks should leave Space available to jump. Keep native keyboard
+// focus when a button was reached via Tab and activated by Space or Enter.
+for(const button of [language,get('#reset')]){
+  button.addEventListener('click',event=>{
+    if(event.detail>0||event.pointerType)canvas.focus({preventScroll:true})
+  })
+}
 
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 const sim=createDynamics({x:-11.1,reduced:reduced.matches})
@@ -34,7 +43,7 @@ const active=new Map(),taps=new Set()
 const keys={KeyA:'left',ArrowLeft:'left',KeyD:'right',ArrowRight:'right',KeyS:'down',ArrowDown:'down',Space:'jump'}
 const controls=document.querySelectorAll('[data-hold]')
 const tilt=get('#tilt'),position=get('#position'),height=get('#height')
-let frame=0,last=0,until=0
+let frame=0,last=0,until=0,pausedFor=null
 function paint(){
   drawSection(canvas,sim)
   const fixed=v=>Math.abs(v)<.005?'0.00':v.toFixed(2).replace('-','−')
@@ -75,7 +84,18 @@ function stop(){
   cancelAnimationFrame(frame)
   frame=last=until=0
 }
+function pause(){
+  if(frame&&sim.started)pausedFor=Math.max(0,until-performance.now())
+  stop()
+}
+function resume(){
+  if(pausedFor===null||document.hidden||!document.hasFocus())return
+  until=performance.now()+pausedFor
+  pausedFor=null
+  if(!frame)frame=requestAnimationFrame(animate)
+}
 function reset(){
+  pausedFor=null
   stop()
   sim.reset()
   paint()
@@ -110,7 +130,10 @@ window.addEventListener('keydown',event=>{
   else press(key,keys[key])
 })
 window.addEventListener('keyup',event=>release(event.code))
-window.addEventListener('blur',stop)
-document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
+window.addEventListener('blur',pause)
+window.addEventListener('focus',resume)
+document.addEventListener('visibilitychange',()=>document.hidden?pause():resume())
+window.addEventListener('pagehide',pause)
+window.addEventListener('pageshow',resume)
 new ResizeObserver(paint).observe(canvas)
 paint()

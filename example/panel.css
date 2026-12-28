@@ -1,4 +1,5 @@
 :root{
+  font-synthesis:none;
   --signal:#BFF55C;
   --ink:#171A11;
   --body:#F0F0F0;
@@ -7,7 +8,7 @@
   --mono:"DM Mono","Cascadia Mono",Consolas,monospace;
   color:var(--body);
   background:#090909;
-  font:16px/1.5 Manrope,"Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
+  font:16px/1.5 Manrope,"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
 }
 *{box-sizing:border-box}
 body{margin:0}
@@ -31,11 +32,12 @@ figcaption>div+div{border-left:1px solid var(--hair)}
 output{display:block;margin-top:3px;font:clamp(14px,2.5vw,22px)/1.15 var(--mono);color:var(--body)}
 #position{color:var(--signal)}
 .controls{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:16px 0}
+output,kbd,.kicker{font-variant-numeric:tabular-nums}
 button,a{
   font:inherit;font-size:14px;font-weight:600;color:inherit;
   display:inline-flex;align-items:center;justify-content:center;gap:9px;
-  cursor:pointer;min-height:44px;min-width:44px;border-radius:10px;
-  transition:background-color .15s,color .15s,transform .1s,border-color .15s;
+  cursor:pointer;min-height:44px;min-width:44px;border-radius:8px;
+  transition:background-color .15s,color .15s,transform 140ms,border-color .15s;
   -webkit-tap-highlight-color:transparent;
 }
 button{
@@ -45,18 +47,25 @@ button{
 .controls button{padding:0 4px;height:52px;touch-action:none;-webkit-touch-callout:none}
 kbd{font:13px/1.4 var(--mono);color:var(--quiet)}
 #language,#reset{background:transparent}
+@media(hover:hover) and (pointer:fine) and (min-width:621px){
+  button,.controls button,#language{min-height:34px;height:34px;padding:0 10px}
+}
 @media(hover:hover){
   button:hover,#language:hover,#reset:hover{border-color:var(--body);background:#262626}
   a:hover{color:var(--signal)}
 }
 button:focus-visible,a:focus-visible{outline:2px solid var(--signal);outline-offset:3px}
 button:active,#language:active,#reset:active,button.held,button.held:hover{
-  background:var(--signal);border-color:var(--signal);color:var(--ink);transform:scale(.96)
+  background:var(--signal);border-color:var(--signal);color:var(--ink);transform:translateY(1px) scale(.985)
 }
 button:active kbd,button.held kbd{color:inherit}
 #guide{color:var(--quiet);line-height:1.65;font-size:14px}
 footer{margin-top:22px;border-top:1px solid var(--hair);padding-top:6px;gap:12px;font-size:13px;color:var(--quiet)}
 a{font-weight:500;white-space:nowrap;text-underline-offset:4px}
+@media(min-width:621px){
+  #language{font-size:0;gap:0}
+  #language::before{content:attr(title);font-size:14px}
+}
 @media(max-width:620px){
   .controls{gap:6px}
   .controls button{flex-direction:column-reverse;gap:3px;height:64px;font-size:13px}
