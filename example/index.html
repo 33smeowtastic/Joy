@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="robots" content="noindex">
+  <title>快乐发酵池 · 平衡实验</title>
+  <link rel="stylesheet" href="./example/panel.css">
+  <script type="module" src="./example/panel.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <p class="kicker" lang="en">JOY <span>/</span> DYNAMICS</p>
+        <h1 data-label="title">平衡实验</h1>
+      </div>
+      <button id="language" lang="en">English</button>
+    </header>
+    <figure>
+      <canvas aria-describedby="guide" role="img" data-label="diagram" width="960" height="576">发酵池的侧视剖面</canvas>
+      <figcaption>
+        <div><span data-label="tilt">倾角</span><output id="tilt" aria-live="off">0.00°</output></div>
+        <div><span data-label="offset">水平位置</span><output id="position" aria-live="off">−11.10 m</output></div>
+        <div><span data-label="height">相对高度</span><output id="height" aria-live="off">0.00 m</output></div>
+      </figcaption>
+    </figure>
+    <div class="controls">
+      <button data-hold="left"><kbd>A</kbd><span data-label="left">左移</span></button>
+      <button data-hold="right"><kbd>D</kbd><span data-label="right">右移</span></button>
+      <button data-hold="down"><kbd>S</kbd><span data-label="down">滑行</span></button>
+      <button data-hold="jump"><kbd>Space</kbd><span data-label="jump">跳跃</span></button>
+      <button id="reset"><kbd>R</kbd><span data-label="reset">复位</span></button>
+    </div>
+    <p id="guide" data-label="guide">长按左右键移动绿点，观察悬灯和木桶。跳上台阶后，按住滑行再跳可回到下层。</p>
+    <noscript>请启用 JavaScript 运行示例。 Enable JavaScript to run this example.</noscript>
+    <footer>
+      <span data-label="study">快乐发酵池 · 物理示例</span>
+      <a href="./NOTICE.md" data-label="notice">素材说明</a>
+    </footer>
+  </main>
+</body>
+</html>

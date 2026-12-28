@@ -1,0 +1,21 @@
+{
+  "name": "@brothforge/joy",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The Vat of Fermented Joy – mechanics and a self-contained balance study",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test --test-concurrency=1 tests/*.test.mjs",
+    "build": "node scripts/build.mjs",
+    "check": "node scripts/check.mjs && npm test && npm run build"
+  },
+  "dependencies": {
+    "fflate": "0.8.4",
+    "three": "0.185.1"
+  }
+}
