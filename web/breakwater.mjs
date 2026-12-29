@@ -54,8 +54,16 @@ export function egress(root,p,s){
   point.copy(s.point)
   point.y+=.4
   out.subVectors(inner,point).normalize()
-  const k=1-clamp((progress-.54)/.46,0,1)**2
-  point.addScaledVector(out,k*.6).addScaledVector(s.normal,-k*.51)
+  // The launch velocity comes from the same free-surface sample as
+  // the dry parabola. A fixed quadratic used to reach only half of it
+  // before the handoff, with another acceleration just above the water.
+  const u=clamp((progress-.54)/.46,0,1),span=s.duration*.46
+  out.multiplyScalar(.6).addScaledVector(s.normal,-.51)
+  const power=clamp((s.point.vy??0)*span/Math.max(.19,-out.y),2,6)
+  const lateral=1-u*u*(3-2*u)
+  point.y+=out.y*(1-u**power)
+  point.x+=out.x*lateral+(s.point.vx||0)*span*u*u*(u-1)
+  point.z+=out.z*lateral
   const grow=1-smootherstep(progress,0,.845)
   fitGlass(root,p,point,grow)
   return grow

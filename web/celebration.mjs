@@ -7,6 +7,8 @@ const ivory=[2.12,1.62,.92],amber=[2.34,.333,.019],fire=[4.7,3.55,1.96]
 const flash=[2.38,1.31,.35],platinum=[1.22,.99,.76]
 const petals=[rose,silver,gold,rose,ivory]
 const tiles=[gold,amber,ivory,gold,ivory]
+const paperDelay=.036
+const pearl=[4.3,3.68,2.75],lemon=[3.47,1.86,.205],carmine=[2.48,.037,.128]
 
 // Integrate linear air resistance exactly between changes of the room angle.
 // The particles in a family share the gravitational displacement, not launch
@@ -33,8 +35,10 @@ export function createCelebration(scene,project){
   }
   // Leave room for the last tooth to shake loose 24 more chips and
   // 8 pinpoints while the first volley is still falling on the far side.
-  const position=buffer(3,2176),colour=buffer(4,2176)
-  const index=new T.BufferAttribute(new Uint16Array(6848),1).setUsage(T.DynamicDrawUsage)
+  // Reserve another 413 vertices / 1296 indices for a bullseye. A coin
+  // may reach the board before the last foil from a pendant has fallen.
+  const position=buffer(3,2688),colour=buffer(4,2688)
+  const index=new T.BufferAttribute(new Uint16Array(8448),1).setUsage(T.DynamicDrawUsage)
   const geom=new T.BufferGeometry()
   geom.setAttribute('position',position)
   geom.setAttribute('color',colour)
@@ -54,7 +58,7 @@ export function createCelebration(scene,project){
   let vertices=0,indices=0,time=0,life=0,edition=0
   let quiet=false,steady=false,coffin=false,scale=1,nozzle=0,shoulder=0,lip=0
   const pieces=[]
-  let flights=[],spill=null
+  let flights=[],spill=null,medal=null,round=0
   function vertex(x,y,z,c,intensity,a,spec=0){
     position.setXYZ(vertices,x,y,z)
     colour.setXYZW(vertices,c[0]*intensity+spec,c[1]*intensity+.71*spec,c[2]*intensity+.39*spec,a)
@@ -73,15 +77,15 @@ export function createCelebration(scene,project){
 
   // A hot pinpoint, a short shoulder and a fine taper. Keeping the high
   // radiance near the centre avoids a solid white cutout after tone mapping.
-  function glint(x,y,z,r,phase,a){
-    const centre=vertex(x,y,z,fire,1.16,a),count=coffin?8:12
-    const rim=coffin?platinum:flash
+  function glint(x,y,z,r,phase,a,count=coffin?8:12,rim=coffin?platinum:flash){
+    const hot=rim===pearl
+    const centre=vertex(x,y,z,fire,hot?1.7:1.16,a)
     for(let i=0;i<count;i++){
       const theta=phase+2*PI*i/count
       const dx=cos(theta)*r,dy=sin(theta)*r
-      const arm=i%2?.161:i%4?.73:1,core=i%2?.085:.204
+      const arm=i%2?.161:i%4?.73:1,core=(i%2?.085:.204)*(hot?1.31:1)
       const j=vertex(x+dx*core,y+dy*core,z,rim,.84,a*.86)
-      vertex(x+dx*arm,y+dy*arm,z,rim,.69,i%2?a*.39:a*.093)
+      vertex(x+dx*arm,y+dy*arm,z,rim,.69,a*(i%2?.39:hot?.28:.093))
       const next=i+1===count?centre+1:j+2
       triangle(centre,j,next)
       triangle(j,j+1,next)
@@ -91,8 +95,8 @@ export function createCelebration(scene,project){
 
   // Each foil chip is folded down its middle. Its two faces catch the light
   // at different points in its tumble. Rose petals taper to a narrow heel.
-  function flake(p,x,y,z,a){
-    const u=p.phase+p.spin*time,v=p.spin*time*.63
+  function flake(p,x,y,z,a,age=time){
+    const u=p.phase+p.spin*age,v=p.spin*age*.63
     const c=cos(u),s=sin(u),h=p.size,w=h*(p.petal?.76:.52)
     const vx=-s*cos(v),vy=c*cos(v),vz=sin(v)
     for(let j=-1;j<=1;j++){
@@ -129,8 +133,7 @@ export function createCelebration(scene,project){
     }
   }
 
-  function draw(player){
-    vertices=indices=0
+  function drawPendants(player){
     const fade=1-smoothstep(time,0,quiet?.36:.172)
     if(fade>0)for(const hand of [-1,1]){
       const x=hand*(nozzle+.11)
@@ -184,6 +187,72 @@ export function createCelebration(scene,project){
         else flake(p,x,y,z,a)
       }
     }
+  }
+
+  // The pin on the scoring disk casts a short radial cut of light. Paper
+  // follows a fraction later, tumbling outwards through the gaps between
+  // the rays. The centre is clear again by the time the score appears.
+  function drawMedal(player){
+    const {origin,c,s,age,still,calm,size,rays,stars,paper}=medal
+    const first=vertices
+    const light=1-smoothstep(age,0,still?.31:calm?.115:.147)
+    if(light>0){
+      glint(0,0,.085,size*(still?.126:calm?.18:.265),.18,light,8,flash)
+      if(still)for(let j=0;j<4;j++){
+        const a=.46+j*PI/2
+        glint(.251*cos(a),.251*sin(a),.072,.064*size,a,light*.89,8,gold)
+      }
+    }
+    for(const p of rays){
+      const t=age-p.delay
+      if(t<=0||t>=p.until)continue
+      const f=p.star?stars:paper,d=f.reach
+      const drift=p.star?0:.19*d*sin(p.phase+9*t)
+      const x=p.vx*d+c*f.x+drift,y=p.vy*d+f.y
+      const z=max(.124,.124+p.vz*d+s*f.x)
+      let a=smoothstep(t,0,p.star?.027:.048)*(1-smoothstep(t,p.until*.59,p.until))
+      a*=smoothstep(x*x+y*y,.005,.029)*smoothstep(y,-.976,-.77)*(1-smoothstep(y,1.025,1.2))
+      // The spokes nearest the right-hand arch die out early. Its spring
+      // line cuts across the upper-right quadrant of the tilted disk.
+      a*=1-smoothstep(x+.57*max(0,y-.3)+.55*p.size,.847,.979)
+      a*=smoothstep(x,-1.6,-1.29)
+      if(player){
+        const dx=origin.x+c*x+s*z-player.x,dy=origin.y+y-player.y-.53
+        a*=smoothstep(dx*dx+.68*dy*dy,.15,.46)
+      }
+      if(a<.01)continue
+      if(!p.star){
+        flake(p,x,y,z,a,t)
+        continue
+      }
+      // A short tapered trail behind each hot point, in the disk's
+      // tangent plane. Stop it before it can span the whole ruby.
+      const tail=.58*(1-smoothstep(t,.106,.295))
+      if(tail>0){
+        const w=.022*size*a
+        vertex(x,y,z,pearl,1.1,a)
+        vertex(x-x*tail*.38-y*w,y-y*tail*.38+x*w,z-.01,lemon,1.25,a*.91)
+        vertex(x-x*tail*.38+y*w,y-y*tail*.38-x*w,z-.01,lemon,1.25,a*.91)
+        vertex(x-x*tail,y-y*tail,z-.025,amber,.89,0)
+        stitch()
+      }
+      glint(x,y,z,p.size*(1-.39*t/p.until),p.phase+.82*t,a,8,pearl)
+    }
+    // Transform only this volley. Keep the pendant's independent world
+    // anchor, depth test, material and single draw call, even on overlap.
+    const dx=origin.x-mesh.position.x,dy=origin.y-mesh.position.y,dz=origin.z-mesh.position.z
+    for(let i=first;i<vertices;i++){
+      const x=position.getX(i),z=position.getZ(i)
+      position.setXYZ(i,dx+c*x+s*z,dy+position.getY(i),dz-s*x+c*z)
+    }
+    const bounds=geom.boundingSphere
+    bounds.radius=max(bounds.radius,Math.hypot(dx-bounds.center.x,dy-bounds.center.y,dz-bounds.center.z)+2)
+  }
+
+  function draw(player){
+    vertices=indices=0
+    if(life)drawPendants(player)
+    if(medal)drawMedal(player)
     if(indices)for(const attr of [position,colour,index]){
       attr.clearUpdateRanges()
       attr.addUpdateRange(0,attr===index?indices:attr.itemSize*vertices)
@@ -286,27 +355,78 @@ export function createCelebration(scene,project){
     return true
   }
 
-  function update(dt,sim={},view={}){
-    if(!life||!Number.isFinite(dt)||dt<=0)return
-    time+=dt
-    if(time>=life||(!quiet&&sim.reduced)||(!steady&&view.calm)){
-      mesh.visible=false
-      geom.setDrawRange(0,0)
-      pieces.length=0
-      spill=null
-      life=0
-      return
+  function bullseye(target,sim={},view={},yaw=-.8){
+    if(!target||![target.x,target.y,target.z,yaw].every(Number.isFinite))return false
+    const {x,y,z}=target
+    const compact=min(view.width,view.height)<521
+    const still=!!sim.reduced,calm=!!view.calm
+    let density=compact?98:142
+    if(project){
+      const a=project(x,y,z),b=project(x,y+1,z)
+      density=Math.hypot(b.x-a.x,b.y-a.y)||density
     }
-    if(!quiet)for(const f of flights)advance(f,dt,sim.angle||0)
+    const size=clamp((125/density)**.41,.82,1.33)*(calm?.82:1)
+    if(!life){
+      mesh.position.copy(target)
+      geom.boundingSphere.center.setScalar(0)
+      geom.boundingSphere.radius=2
+    }
+    const rays=[]
+    medal={origin:new T.Vector3(x,y,z),s:sin(yaw),c:cos(yaw),age:0,
+      still,calm,size,rays,stars:flight(7.75),paper:flight(5.82),life:still?.31:0}
+    const count=calm?6:compact?10:12
+    const phase=++round*2.39996
+    if(!still)for(let i=0;i<count*(calm?2:3);i++){
+      const star=i<count
+      const offset=star?0:(i<2*count?.28:.72)
+      const a=phase+(i+offset)*2*PI/count
+      const roll=phase+i*2.39996
+      // Throw the first layer clear of the .83 m brass rim in ~170 ms.
+      // The lighter inner petals follow more slowly, catching the light
+      // against the dark oak after the sparks have burned out.
+      const speed=(calm?.55:1)*(star?10.31+.84*cos(roll):(i<2*count?9.42:6.1)+.89*sin(roll))
+      const delay=star?0:paperDelay
+      const until=(calm?.74:1)*(star?.345+.045*sin(roll):.627+.14*cos(roll))
+      const colour=i%3===0?pearl:i%2===0?lemon:carmine
+      rays.push({star,delay,until,colour,petal:colour===carmine,phase:roll,
+        spin:(i%2?1:-1)*(calm?4:8+3*sin(roll)),
+        size:(star?.178:.081)*size*(1+.18*cos(roll))*(compact?1.14:1),
+        vx:speed*cos(a)*(cos(a)<0?1.17:.92),
+        vy:speed*sin(a)*(star?.96:.84)+(calm?1.08:star?1.72:2.69),vz:1.22+.53*cos(roll)})
+      medal.life=max(medal.life,delay+until)
+    }
+    draw(sim.player)
+    return true
+  }
+
+  function update(dt,sim={},view={}){
+    if((!life&&!medal)||!Number.isFinite(dt)||dt<=0)return
+    if(life){
+      time+=dt
+      if(time>=life||(!quiet&&sim.reduced)||(!steady&&view.calm)){
+        pieces.length=0
+        spill=null
+        life=0
+      }else if(!quiet)for(const f of flights)advance(f,dt,sim.angle||0)
+    }
+    if(medal){
+      medal.age+=dt
+      if(medal.age>=medal.life||(!medal.still&&sim.reduced)||(!medal.calm&&view.calm))medal=null
+      else if(!medal.still){
+        advance(medal.stars,dt,sim.angle||0)
+        if(medal.age>paperDelay)advance(medal.paper,min(dt,medal.age-paperDelay),sim.angle||0)
+      }
+    }
     draw(sim.player)
   }
 
   function dispose(){
     mesh.removeFromParent()
     life=0
+    medal=null
     geom.dispose()
     material.dispose()
   }
 
-  return {burst,settle,update,dispose,get active(){return life>0}}
+  return {burst,bullseye,settle,update,dispose,get active(){return life>0||!!medal}}
 }

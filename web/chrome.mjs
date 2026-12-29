@@ -7,7 +7,7 @@ const inFrame='#hud > .rim, #hud > #legal'
 const inPlay='#actions, #visit, #closed, #tip'
 const setHidden=(node,hide)=>{if(node.inert!==hide)node.inert=hide}
 
-export function createChrome({room,bow,menu,canvas,t}){
+export function createChrome({room,toss,menu,canvas,t}){
   const {sim,view,crossing,rig,actors}=room
   const head=document.querySelector('#hud > .rim'),foot=$('legal')
   const visit=$('visit'),lock=$('closed'),tip=$('tip'),msg=$('message')
@@ -81,8 +81,12 @@ export function createChrome({room,bow,menu,canvas,t}){
     const fleeting=now<prompts
     for(const el of [visit,lock,tip]){
       if(el.hidden)continue
-      const holding=el===visit&&actors.friend.active&&visit.dataset.key==='hands'
-      const show=!clean&&(holding||contextual)&&(fleeting||protectedFocus(el)||pointed(el))
+      const shaking=el===visit&&view.shaking
+      // An eight-second shake is active play. Give the released tree its
+      // usual re-grip window before the idle prompt can fade away again.
+      if(shaking)prompts=now+duration()
+      const holding=shaking||el===visit&&actors.friend.active&&visit.dataset.key==='hands'
+      const show=!clean&&(holding||contextual)&&(shaking||fleeting||protectedFocus(el)||pointed(el))
       setHidden(el,!show)
     }
     // Brief guidance can retire. Targeting, warnings and hunt feedback
@@ -97,8 +101,8 @@ export function createChrome({room,bow,menu,canvas,t}){
     // opening camera movement is skipped for reduced motion.
     film=document.body.classList.contains('preparing')||
       (view.intro<5.55&&!sim.started)||crossing.locked||crossing.mode==='air'||crossing.transitioning
-    moving=!!(raw.move||raw.lift||raw.depth||raw.jump||raw.down||raw.boost||
-      view.aim||bow.busy||rig.busy||view.zoomAge>0||
+    moving=!!(raw.move||raw.lift||raw.jump||raw.down||raw.boost||
+      view.aim||toss.busy||rig.busy||view.zoomAge>0||
       (!crossing.wet&&(!p.grounded||Math.abs(p.vx)>.15))||
       actors.friend.active)
     const wasBusy=wasFilm||wasMoving

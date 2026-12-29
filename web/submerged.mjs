@@ -22,17 +22,21 @@ function dice(seed){
 
 export function createSwim(signal=()=>{}){
   const p={}
-  let accumulator=0,wasDown=false,charge=false,entrySide=0
+  // A stroke starts on a successful impulse, never on a held button or a
+  // rejected tap in cooldown. Animation and the two wakes share this clock.
+  const burst={age:Infinity,x:1,y:0,quiet:false}
+  let accumulator=0,wasDown=false,charge=false,entrySide=0,plunge=false
   function reset(entry={},stroke=null){
     entrySide=stroke&&!stroke.calm?(entry.face<0?-1:1):0
+    plunge=!!entrySide
     Object.assign(p,{x:0,y:1.7,z:0,vx:0,vy:-.63,vz:0,time:0,face:1,kick:0,glide:0,...entry})
-    accumulator=0;wasDown=charge=false
+    accumulator=0;wasDown=charge=false;burst.age=Infinity
   }
   reset()
   const h=1/120
-  function update(dt,{move=0,lift=0,depth=0,boost=false,rotation=0}={}){
-    const n=Math.max(1,hypot(move,lift,depth))
-    move/=n;lift/=n;depth/=n
+  function update(dt,{move=0,lift=0,boost=false,rotation=0,reduced=false}={}){
+    const n=Math.max(1,hypot(move,lift))
+    move/=n;lift/=n
     charge=charge||!!(boost&&!wasDown)
     wasDown=!!boost
     accumulator+=clamp(dt,0,.1)
@@ -42,22 +46,29 @@ export function createSwim(signal=()=>{}){
       p.kick=Math.max(0,p.kick-h)
       if(Math.abs(move)>.09)p.face=Math.sign(move)
       if(charge&&p.kick<=0){
-        const d=hypot(move,lift,depth)
-        p.vx+=3.72*(d>.15?move/d:p.face)
-        p.vy+=3.42*(d>.15?lift/d:.04)
-        p.vz+=2.8*(d>.15?depth/d:0)
+        const d=hypot(move,lift)
+        burst.x=d>.15?move/d:p.face
+        burst.y=d>.15?lift/d:.04
+        burst.age=0;burst.quiet=reduced
+        p.vx+=3.72*burst.x
+        p.vy+=3.42*burst.y
         p.kick=.68
         signal('kick',.75,p)
       }
       charge=false
+      burst.age+=h
       const t=p.time
       const current=.48*Math.exp(-3.1*(Math.abs(p.x)-4.47)**2)
       // The first passive stroke shares the player's collisions. A deliberate
       // input takes over immediately and releasing it never restarts the kick.
-      if(entrySide&&(boost||hypot(move,lift,depth)>.12||t>=2.2))entrySide=0
+      if(entrySide&&(boost||hypot(move,lift)>.12||t>=2.2))entrySide=0
       const drift=entrySide?smoothstep(t,.19,.62)*(1-smoothstep(t,.73,1.47)):0
-      const dive=entrySide?1-smoothstep(t,.3,.74):0
-      const buoyancy=entrySide?smoothstep(t,.78,1.18)*(1-smoothstep(t,1.31,1.96)):0
+      // A held approach direction steers the swimmer, but it must not
+      // arrest the falling body before the glass opens around the lens.
+      // An intentional vertical stroke or kick takes over immediately.
+      if(boost||Math.abs(lift)>.12||t>=1.96)plunge=false
+      const dive=plunge?1-smoothstep(t,.3,.74):0
+      const buoyancy=plunge?smoothstep(t,.78,1.18)*(1-smoothstep(t,1.31,1.96)):0
       p.glide=entrySide?smoothstep(t,.23,.63)*(1-smoothstep(t,1.23,2.18)):0
       const drag=1-Math.exp(-h*(p.kick>.4?3.3:5.45))
       const resistance=dive?1-Math.exp(-h*(5.45-2.8*dive)):drag
@@ -65,7 +76,9 @@ export function createSwim(signal=()=>{}){
       // paddling, including near the wall, so no cove can trap the swimmer.
       p.vx=lerp(p.vx,3.55*move+.79*drift*entrySide+(1-drift)*.067*sin(t*1.08+.32*p.y),drag)
       p.vy=lerp(p.vy,3.15*lift+.115*sin(1.41*t)+current-.68*dive+.48*buoyancy,resistance)
-      p.vz=lerp(p.vz,2.12*depth-.29*p.z+.08*cos(t*1.8)-.39*drift,drag)
+      // A gentle eddy retains depth through entry and recoil. No extra
+      // steering axis can draw the player away from the three keepsakes.
+      p.vz=lerp(p.vz,-.29*p.z+.08*cos(t*1.8)-.39*drift,drag)
       p.y+=h*p.vy
       p.z+=h*p.vz
       if(p.y>swimTop){p.y=swimTop;p.vy*=-.14}
@@ -74,7 +87,7 @@ export function createSwim(signal=()=>{}){
       confine(p,rotation)
     }
   }
-  return {player:p,reset,update}
+  return {player:p,burst,reset,update}
 }
 
 // Light below the free surface. Facet normal and world position come from
@@ -668,6 +681,43 @@ function optics(renderer,scene,uniforms){
   return {begin,bubble,draw,resize,prepare,depth:buffer.depthTexture,addInside,addBubbles,u}
 }
 
+// Catch the displaced pearls at the actual soles. Their paired streams
+// peel apart, decelerate and rise in the wake. Sample in game seconds so
+// a mobile frame can release several pairs without piling them up.
+// Reuse the existing refraction batch, including its real depth test.
+function heelTrail(pass){
+  const boots=[new T.Vector3(),new T.Vector3()]
+  const drops=Array.from({length:22},(_,i)=>({
+    at:new T.Vector3(),span:.29+.11*sin(2.14*i),r:.046+.025*cos(i*2.7)
+  }))
+  let previous=Infinity
+  return function update(p,guest,burst){
+    const {age,x,y,quiet}=burst
+    if(age>.66){previous=Infinity;return}
+    if(age<previous)previous=-1
+    let sampled=false
+    for(let i=0;i<drops.length;i++){
+      const pair=i>>1
+      if(quiet&&pair%3)continue
+      const birth=pair*.021
+      if(birth>=age)break
+      const {at,span,r}=drops[i],t=age-birth,q=t/span
+      if(q>=1)continue
+      if(birth>=previous){
+        if(!sampled){guest.heels(...boots);sampled=true}
+        at.copy(boots[i%2])
+        at.x-=p.vx*t;at.y-=p.vy*t;at.z-=p.vz*t
+      }
+      const drift=t*(1-.46*q)
+      const back=drift*(quiet?.82:1.69)
+      const spread=(i%2?1:-1)*drift*(.85+.36*cos(i))
+      const radius=r*(1-q*q)*(quiet?.74:1)
+      pass.bubble(at.x-back*x-spread*y,at.y-back*y+spread*x+.18*q*q,at.z+drift*.68*sin(i),radius,.91+.09*q)
+    }
+    previous=age
+  }
+}
+
 function fermentation(scene,pass,root){
   const random=dice(1271)
   const grains=[]
@@ -764,7 +814,7 @@ function fermentation(scene,pass,root){
       pass.bubble(s.x,s.y,s.z,s.radius*sin(Math.PI*s.t/s.life)**.47,.93)
     }
   }
-  return {reset,update,spray}
+  return {reset,update,spray,kick:heelTrail(pass)}
 }
 
 
@@ -838,16 +888,21 @@ function current(root,streams,signal){
   const star=createAnise(root),game=createHunt()
   const points=hearts.map(()=>new T.Vector3())
   const hitPoints=points.map(()=>new T.Vector3())
-  let age=-1,bruise=0
+  // The swimmer and the heart display share one real-time contact clock.
+  // The chase clock stops on defeat, but the final flinch still has to play.
+  const sting={age:Infinity,side:0,quiet:false}
+  let age=-1
   function reset(){
-    age=-1;bruise=0
+    age=-1;sting.age=Infinity
     for(const b of hearts){b.state=b.near=0;b.touched=b.active=false}
     for(const b of botanicals)b.sway=b.v=0
     game.reset()
     star.reset()
   }
   function update(dt,t,p,quiet,seconds,active){
-    bruise=Math.max(0,bruise-seconds)
+    sting.age+=seconds
+    // Lower intensity immediately, but never flash twice on a settings change.
+    if(quiet)sting.quiet=true
     powder.position.x=.33*sin(.39*t)
     powder.position.y=.26*cos(.31*t)
     for(let i=0;i<botanicals.length;i++){
@@ -881,7 +936,9 @@ function current(root,streams,signal){
         age=0;signal('bloom',.75,ev)
         for(const b of hitPoints)streams.spray(b,quiet?3:9,1.41)
       }else if(ev.type==='hit'){
-        bruise=.61;streams.spray(p,quiet?4:15,.97);signal('sting',.87,p)
+        sting.age=0;sting.quiet=quiet
+        sting.side=clamp((ev.x-game.enemy.x)/.56,-1,1)
+        streams.spray(p,quiet?4:15,.97);signal('sting',.87,p)
       }else if(ev.type==='lost')signal('empty',.79,p)
       else if(ev.type==='warn'||ev.type==='rush')signal(ev.type,.81,ev)
     }
@@ -916,7 +973,7 @@ function current(root,streams,signal){
     star.update(seconds,t,p,game,quiet,vessel.rotation.y)
     if(age>=0)age+=dt
   }
-  return {reset,update,hearts,game,get bruise(){return bruise},
+  return {reset,update,hearts,game,sting,get bruise(){return Math.max(0,.61-sting.age)},
     get bright(){return age<0?0:smoothstep(age,0,.4)*(1-smoothstep(age,1.67,5.1))}}
 }
 
@@ -924,7 +981,7 @@ export async function createDive({renderer,actors,asset,environment=null,signal=
   asset??=await new GLTFLoader().loadAsync(new URL('./assets/cuvee.glb',import.meta.url).href)
   const scene=new T.Scene(),root=byName(asset.scene,'Cuvee')
   scene.add(root)
-  const motion=createSwim(signal),p=motion.player
+  const motion=createSwim(signal),p=motion.player,burst=motion.burst
   const usable=environment?.type===T.HalfFloatType&&environment?.image?.width===768&&environment?.image?.height===384
   const uniforms={
     cell:{value:new T.Vector4(0,4.2,0,1)},sky:{value:new T.Vector3(0,1,0)},waveDrop:{value:new T.Vector4()},waveClock:{value:0},waveGain:{value:1},waveSlosh:{value:0},
@@ -985,8 +1042,10 @@ export async function createDive({renderer,actors,asset,environment=null,signal=
     dt=clamp(dt,0,.1)
     const quiet=calm||input.reduced
     const breach=input.breach
-    started||=!!input.boost||Math.hypot(input.move||0,input.lift||0,input.depth||0)>.05
+    started||=!!input.boost||Math.hypot(input.move||0,input.lift||0)>.05
     if(life.game.status!=='lost'&&!breach)motion.update(dt,input)
+    else burst.age+=dt
+    if(quiet)burst.quiet=true
     if(breach)grow=egress(root,p,breach)
     else if(stroke)grow=ingress(root,p,stroke)
     else{root.scale.setScalar(1);root.position.set(0,0,0);grow=1}
@@ -999,13 +1058,15 @@ export async function createDive({renderer,actors,asset,environment=null,signal=
       const lane=stroke.origin.x+clamp(p.x-stroke.origin.x,-.55,.55)
       life.game.partCurrent(lane,smoothstep(stroke.age,.036,stroke.duration*.86))
     }
-    guest.swim(dt,p,stroke&&stroke.age<=stroke.duration?stroke:undefined)
     // The world grows only once the body has moved through the tilted
     // boundary. A tiny passing trinket cannot count as an accidental catch.
     life.update(ambient,elapsed,p,quiet,dt,!breach&&(grow===1||(started&&grow>.47)))
+    if(life.sting.age===0)burst.age=Infinity
+    guest.swim(dt,p,stroke&&stroke.age<=stroke.duration?stroke:undefined,life.sting,burst)
     const edge=breach?smoothstep(breach.age/breach.duration,.67,.972):stroke?1-smoothstep(stroke.age,.021,.26):0
     lantern(p,life.hearts[0],edge)
     streams.update(ambient,epoch+elapsed,p,signal,life.bright,guest.breath)
+    streams.kick(p,guest,burst)
     uniforms.secs.value=elapsed
     uniforms.swimmer.value.set(p.x,p.y,p.z)
     uniforms.stir.value=Math.max(smoothstep(p.kick,.28,.68),life.bright)
@@ -1028,5 +1089,5 @@ export async function createDive({renderer,actors,asset,environment=null,signal=
   }
   return {scene,root,player:p,enter,exit,update,boundary,wave,prepareLeap,present,uniforms:pass.u,addInside:pass.addInside,addBubbles:pass.addBubbles,get growth(){return grow},draw:pass.draw,resize:pass.resize,prepare:pass.prepare,depth:pass.depth,keepsakes:life.hearts,game:life.game,
     set comfort(value){calm=!!value},
-    get bruise(){return life.bruise},get count(){return life.game.count},get surface(){return p.y>=3.18}}
+    get quietHit(){return life.sting.quiet},get bruise(){return life.bruise},get count(){return life.game.count},get surface(){return p.y>=3.18}}
 }

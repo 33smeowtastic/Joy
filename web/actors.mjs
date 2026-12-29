@@ -2,8 +2,12 @@ import {localModel,pocketScreen} from './stock.mjs'
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import {apron,carryLamp,createFriend} from './friend.mjs'
+import {coinCentre,tossArms,tossBeat} from './toss-pose.mjs'
 
 const scale=.722,footLift=.002,swimCentre=.4
+const spice=new T.Color(0xff4426)
+// Keep the hair and boots darker than the wine, even at peak contact.
+const warmth={cashmere:.16,hide:.24,velvet:.71,silk:.51,down:.62}
 const { clamp, smoothstep, lerp } = T.MathUtils
 const close = (x,y,k,dt) => lerp(x,y,1-Math.exp(-k*dt))
 
@@ -64,6 +68,7 @@ function traveller(parent, gltf, cat) {
   parent.add(pivot)
   pivot.add(turn)
   const body=gltf.scene
+  const coat=new Map()
   turn.add(body)
   pivot.name=cat?'Meow-O':'骨头 · 知白'
   turn.scale.setScalar(scale)
@@ -76,7 +81,9 @@ function traveller(parent, gltf, cat) {
     if(o.isSkinnedMesh)o.frustumCulled=false
     // Preserve albedo, roughness, metallic and normal maps. A warm side
     // card catches only the pile at the silhouette of the dark costume.
-    if(cat&&['velvet','silk','hide','cashmere','down'].includes(o.material.name)){
+    if(cat&&Object.hasOwn(warmth,o.material.name)){
+      const tint=o.material.emissive
+      if(!coat.has(tint))coat.set(tint,{base:tint.clone(),gain:warmth[o.material.name]})
       o.material.onBeforeCompile=s=>{
         s.fragmentShader=s.fragmentShader.replace('#include <opaque_fragment>',`
           float pile=1.-max(0.,dot(normalize(vViewPosition),normal));
@@ -89,10 +96,11 @@ function traveller(parent, gltf, cat) {
   })
   const mixer=new T.AnimationMixer(body)
   const clips={}
-  for(const name of cat ? ['idle','walk','held','land'] : ['idle','walk']) {
+  for(const name of cat ? ['idle','walk','held','land','refuse'] : ['idle','walk']) {
     const clip=gltf.animations.find(c=>c.name===name)
     if(!clip)throw Error(pivot.name+' · '+name)
     clips[name]=mixer.clipAction(clip).play()
+    if(name==='refuse')clips[name].weight=0
   }
   const joints=Object.fromEntries((cat?
     ['Head','ArmL','ArmR','ElbowR','ElbowL','HandL','HandR','EarL','EarR','Tail00','Chest','ThighL','ThighR','ShinL','ShinR','BootL','BootR']:
@@ -100,20 +108,17 @@ function traveller(parent, gltf, cat) {
   ).map(key=>[key,body.getObjectByName(cat?key:'M_·_'+key)]))
   const rest=Object.values(joints).map(o=>({o,q:o.quaternion.clone()}))
   const shadow=contact(parent,cat?.78:1.23)
-  const across=new T.Vector3(1,0,0)
-  const pointing=new T.Quaternion()
-  const draw=new T.Quaternion().setFromAxisAngle(across,-.7)
   let phase=0,step=0,aloft=0,aiming=0,land=1,settle=0,impact=0,lastGround=true,first=true
-  let pitch=0, sway=0,spin=0,previous=0,skid=0
+  let pitch=0, sway=0,spin=0,previous=0,skid=0,dash=0
   // Allocate the regular exit samples at load time, never at contact.
   const emergence=cat?poseBuffer(turn):null
   let release=null
-  function update(dt, x,y,z,face,vx,vy,grounded,angle,t,aim,sliding=false,elevation=.45,landingIn=Infinity) {
+  function update(dt, x,y,z,face,vx,vy,grounded,angle,t,aim,sliding=false,elevation=.45,landingIn=Infinity,sprinting=false,toss=null) {
     release?.clear()
     const speed=Math.abs(vx)
     const speedMix=smoothstep(speed,.025,.74)
-    const yaw=face*(cat&&aim?1.34:.81+.63*speedMix)
-    turn.rotation.y=first?yaw:close(turn.rotation.y,yaw,16,dt)
+    const yaw=face*lerp(.81+.63*speedMix,1.34,toss?.weight??(cat&&aim?1:0))
+    turn.rotation.y=first?yaw:close(turn.rotation.y,yaw,toss?24:16,dt)
     const acceleration=first||!dt?0:clamp((vx-previous)/dt,-15,15)
     previous=vx
     first=false
@@ -137,22 +142,27 @@ function traveller(parent, gltf, cat) {
       }else if(!lastGround){
         land=plant
         settle=1
-      }else if(settle){
-        // Let the closed eyes, rebound and tail play through when still.
-        // Running, sliding, aiming or jumping can interrupt the recovery.
+      }else if(settle||land<1){
+        // Keep the pet clip in charge through compression and the start
+        // of rebound. Locomotion keeps its own phase and velocity throughout.
         land=Math.min(1,land+dt*(.8+.2*smoothstep(land,.32,.45)))
-        const interrupt=aim||sliding?1:speedMix
-        settle=Math.max(0,Math.min(settle-6*dt*interrupt,1-smoothstep(land,.8,.99)))
+        const recovery=smoothstep(land,.80,.99)
+        const stride=speedMix*smoothstep(land,.34-.024*smoothstep(speed,2.9,6.1),.533)
+        const action=(aim||sliding)?smoothstep(land,.29,.415):0
+        settle=Math.min(settle,1-Math.max(recovery,stride,action))
       }
     }
     lastGround=grounded
     skid=close(skid,sliding&&grounded?1:0,18,dt)
+    dash=close(dash,sprinting&&grounded&&!aim?1:0,14,dt)
     step=close(step,speedMix*(1-skid),20,dt)
-    aiming=close(aiming,aim?1:0,17,dt)
+    aiming=toss?toss.weight:close(aiming,aim?1:0,17,dt)
     aloft=close(aloft,grounded?0:1,grounded?29:15,dt)
     const jump=cat?aloft*(1-settle):0
     const walk=step*(1-settle-jump)*(grounded?1:cat?.52:.23)
-    phase=(phase+Math.min(cat?3.15:2.33,speed/((cat?.78:1.05)*scale))*dt)%1
+    // Advance by ground distance. At a stroll the boots now complete
+    // about two cycles per second, with the old fast cadence in reserve.
+    phase=(phase+Math.min(cat?3.15+.65*dash:2.33,speed/((cat?1.94:2.29)*scale))*dt)%1
     for(const {o,q} of rest)o.quaternion.copy(q)
     clips.idle.time=(t+(cat?0:.39))%clips.idle.getClip().duration
     clips.idle.weight=Math.max(0,1-walk-jump-settle)
@@ -179,21 +189,55 @@ function traveller(parent, gltf, cat) {
       const flex=(.178+.068*impact)*settle*(1-skid)*smoothstep(land,.24,.327)*(1-smoothstep(land,.352,.528))
       const half=Math.min(joints.ShinL.rotation.x,joints.ShinR.rotation.x)*.5
       const leg=-2*joints.ShinL.position.y*joints.ThighL.scale.y
-      const bend=.68*skid+flex
-      turn.position.y=scale*leg*(Math.cos(half+bend)-Math.cos(half))
-      joints.Chest.rotateX(.104*step-.086*aiming+.28*skid+.39*flex)
+      // Roll the hips over planted boots. Leave the original feet in
+      // charge of a jump, a skid, or the compression of a landing.
+      const plant=toss?(1-skid)*(1-settle)*(1-aloft)*(1-.89*step):0
+      const shift=(toss?.lean??0)*plant
+      const bend=.975*skid+flex+(toss?.bend??0)*plant
+      // The pet's landing clip plants both boots. Pass the weight to
+      // alternate legs while the hips are still low on a moving landing.
+      const transfer=grounded?settle*(1-skid)*smoothstep(land,.24,.292)*smoothstep(speed,.2,4.5):0
+      const reach=.53*transfer*Math.sin(phase*2*Math.PI)
+      const offset=scale*leg*Math.cos(half+bend)*Math.sin(shift)
+      turn.position.set(offset*Math.sin(turn.rotation.y),
+        scale*leg*(Math.cos(half+bend)*Math.cos(shift)*(1-.79*(1-Math.cos(reach)))-Math.cos(half)),
+        offset*Math.cos(turn.rotation.y))
+      const drive=dash*walk*smoothstep(land,.53,.71)
+      joints.Chest.rotateX(.104*step*(1-settle)-.086*aiming+.845*skid+.39*flex+.355*drive)
+      if(drive>.001){
+        // Run on the original stride, letting the head look ahead and
+        // the tail trail. The landing clip gets these joints back at contact.
+        joints.Head.rotateX(-.245*drive)
+        joints.Tail00.rotateX(.52*drive)
+        joints.EarL.rotateX(.33*drive)
+        joints.EarR.rotateX(.33*drive)
+        for(const side of ['L','R']){
+          joints['Elbow'+side].rotateX(-.59*drive)
+          joints['Arm'+side].rotateX(.34*drive)
+        }
+      }
       for (const side of ['L','R']) {
-        joints['Thigh'+side].rotateX(-bend)
-        joints['Shin'+side].rotateX(2*bend)
-        joints['Boot'+side].rotateX(-bend)
+        const stride=side==='L'?reach:-reach
+        const heel=.14*Math.max(0,stride)
+        joints['Thigh'+side].rotateX(-bend+stride-heel+shift)
+        joints['Shin'+side].rotateX(2*(bend+heel))
+        joints['Boot'+side].rotateX(-bend-stride-heel-shift)
       }
       const near=turn.rotation.y>=0?'R':'L',far=near==='R'?'L':'R'
-      pointing.setFromAxisAngle(across,-1.32-.68*elevation)
-      joints['Arm'+near].quaternion.slerp(pointing,aiming)
-      joints['Arm'+far].quaternion.slerp(draw,aiming)
-      joints['Elbow'+near].rotateX(-.26*aiming)
-      joints['Elbow'+far].rotateX(-1.04*aiming)
-      if(release&&(grounded||aim||!release.advance(dt)))release=null
+      if(skid){
+        joints.Head.rotateX(-.47*skid)
+        joints['Arm'+near].rotateX(-.84*skid)
+        joints['Arm'+far].rotateX(.78*skid)
+        joints['Elbow'+near].rotateX(-.39*skid)
+        joints.Tail00.rotateX(.53*skid)
+      }
+      if(toss){
+        // The shoulder is lower on a slide. Tilt the palm up enough for
+        // the rim to clear the deck even on a downward flick.
+        toss.elevation=Math.max(elevation,-.94+.56*skid)
+        tossArms(joints,toss,turn.rotation.y,toss.elevation,skid)
+      }
+      if(release&&(grounded||aim||toss||!release.advance(dt)))release=null
       return joints['Hand'+near]
     } else {
       // Keep the lamp inside the glove hierarchy. Gravity tips the bell
@@ -216,7 +260,7 @@ function traveller(parent, gltf, cat) {
     const facing=parent.getWorldQuaternion(new T.Quaternion()).invert()
       .multiply(turn.getWorldQuaternion(new T.Quaternion()))
     const radial=local(turn).sub(local(carrier)).applyQuaternion(facing.clone().invert())
-    // A depth boost followed by a sharp reversal can move the target yaw
+    // A sideways drift followed by a sharp reversal can move the target yaw
     // through the antipode. Interpolate yaw in its continuous range so a
     // changing shortest quaternion arc cannot flip the face in one tick.
     const course=turn.rotation.y
@@ -274,7 +318,11 @@ function traveller(parent, gltf, cat) {
     function breath(out){
       return lip.localToWorld(out.set(0,.012,.071))
     }
-    function swim(dt,p,entry) {
+    function heels(left,right){
+      joints.BootL.localToWorld(left.set(0,-.075,-.018))
+      joints.BootR.localToWorld(right.set(0,-.075,-.018))
+    }
+    function swim(dt,p,entry,sting,burst) {
       interrupted?.clear()
       const {x,y,z,vx,vy,vz,face,time}=p
       const u=entry?clamp(entry.age/Math.max(.001,entry.duration),0,1):1
@@ -314,15 +362,50 @@ function traveller(parent, gltf, cat) {
       pivot.rotation.z=launch*(1-carry)
       float.rotation.set(.46*depth*press,0,(roll+.033*beat)*carry*(1-.54*press)-.49*across*press-pitch)
       float.position.set(x,y,z)
+      // Catch the spice's light on the costume at contact. Borrow the pet's
+      // refusal expression for the wince, then let the live stroke take over.
+      // The swim pivot, steering and camera never follow this short roll.
+      const age=sting?.age??Infinity,quiet=sting?.quiet
+      const heat=(quiet?.28:.58)*(1-smoothstep(age,.052,.39))
+      for(const [tint,{base,gain}] of coat)tint.lerpColors(base,spice,heat*gain)
+      const flinch=smoothstep(age,0,.076)*(1-smoothstep(age,.126,.332))
+      const curl=flinch*(quiet?.45:1)
+      // Ordinary swimming alternates limbs and saturates at cruise speed.
+      // On a kick the two knees load together, then the boots and paws drive
+      // back as the spine lines up with the stroke. Keep the chest pivot
+      // pinned to the player, and let a real injury take priority.
+      const elapsed=burst?.age??Infinity
+      const weight=elapsed<.64?carry*(burst.quiet?.56:1)*smoothstep(age,.12,.33):0
+      const release=smoothstep(elapsed,.063,.181)
+      const load=weight*(1-(1-clamp(elapsed/.067,0,1))**3)*(1-release)
+      const thrust=weight*release*(1-smoothstep(elapsed,.218,.52))
+      if(load||thrust){
+        // Let the spine turn into a dive while the knees are still folded.
+        // A downward kick from rest has a longer way to turn than the paws.
+        const lean=clamp(Math.atan2(Math.abs(burst.x),burst.y),.046,2.32)
+        const line=weight*smoothstep(elapsed,.011,.215)*(1-smoothstep(elapsed,.218,.52))
+        float.rotation.z=lerp(float.rotation.z,-course*lean,.86*line)+course*.19*load
+        turn.rotation.y+=course*.16*line
+      }
+      if(flinch&&!quiet)float.rotation.z-=.29*sting.side*flinch
       for(const {o,raw} of fins)o.quaternion.copy(raw)
       // Mix all original channels, including the face, skirt and small
       // pendants. Do not restart the blink cycle on first contact.
       for(const [c,w] of stride)c.weight=lerp(w,+(c===clips.idle),settle)
+      const refusal=smoothstep(age,0,.046)*(1-smoothstep(age,.335,.526))
+      if(refusal){
+        // The pet's own pinched eyes, mouth, 'no' marks and head shake.
+        // Freeze the shake only in comfort mode. Swimming retains its grip.
+        clips.idle.weight=1-refusal
+        clips.refuse.time=quiet?.4:.316+1.12*age
+        clips.refuse.weight=refusal
+      }
       if(entry&&clock===null)clock=clips.idle.time
       if(clock!==null&&u>0)clock+=dt
       clips.idle.time=(clock??time)%clips.idle.getClip().duration
       mixer.update(0)
       for(const {o,raw} of fins)raw.copy(o.quaternion)
+      const blendKick=(base,draw,extend)=>base*(1-load-thrust)+draw*load+extend*thrust
       // Scull lightly at rest. The reaching paw extends through the power
       // stroke while the opposite knee folds and recovers under the body.
       for(const side of ['L','R']){
@@ -345,16 +428,44 @@ function traveller(parent, gltf, cat) {
         // kick retains some ankle flexion even as the knee changes sign.
         joints['Boot'+side].rotation.x=lerp(.24+.095*strength-.24*s*Math.sin(phase-1.04),.07-.23*knee+.37*kick,brace)
         joints['Ear'+side].rotateX(-.12*strength+.038*pull-.17*tuck*effort)
+        if(load||thrust){
+          const arm=joints['Arm'+side].rotation,elbow=joints['Elbow'+side].rotation
+          arm.x=blendKick(arm.x,-1.16,.37)
+          arm.z=blendKick(arm.z,s*.49,s*.11)
+          elbow.x=blendKick(elbow.x,-.87,-.14)
+          const thigh=joints['Thigh'+side].rotation,shin=joints['Shin'+side].rotation
+          thigh.x=blendKick(thigh.x,-1.08,.17)
+          thigh.z=blendKick(thigh.z,s*.35,s*.08)
+          shin.x=blendKick(shin.x,1.62,.093)
+          const boot=joints['Boot'+side].rotation
+          boot.x=blendKick(boot.x,-.14,.58)
+          joints['Ear'+side].rotateX(-.37*thrust)
+        }
+        if(curl){
+          const arm=joints['Arm'+side].rotation,elbow=joints['Elbow'+side].rotation
+          arm.x=lerp(arm.x,-1.04,curl)
+          arm.z=lerp(arm.z,.28*s,curl)
+          elbow.x=lerp(elbow.x,-1.21,curl)
+          const thigh=joints['Thigh'+side].rotation,shin=joints['Shin'+side].rotation
+          thigh.x=lerp(thigh.x,-.88,curl)
+          shin.x=lerp(shin.x,1.39,curl)
+          joints['Ear'+side].rotateZ(-s*.37*curl)
+        }
       }
       joints.Chest.rotateY(.13*Math.cos(phase))
-      joints.Chest.rotateX((.18*tuck-.08*kick)*effort)
+      joints.Chest.rotateX((.18*tuck-.08*kick)*effort+.38*load-.133*thrust)
       joints.Head.rotateX(-.109-.703*strength-.036*vy-.15*up*press+.08*tuck*effort-.42*Math.abs(pitch)-.45*floatTrim)
       joints.Head.rotateY(-.27*course+.14*(look-course)-.077*Math.cos(phase))
+      if(load||thrust)joints.Head.rotateX(.086*load-.092*thrust)
       for(let i=0;i<tail.length;i++){
         const lag=u-.013*i
         const drag=effort*smoothstep(lag,0,.31)*(1-smoothstep(lag,.37,.81))
         tail[i].rotateX(.073*Math.sin(phase*.68-.29*i)+(i===0?.38*strength:0)-(i===0?.36:.034)*up*drag)
         tail[i].rotateZ(.079*Math.cos(phase*.55-.28*i))
+        if(!weight)continue
+        const travel=elapsed-.012*i
+        const streaming=weight*smoothstep(travel,.056,.157)*(1-smoothstep(travel,.19,.453))
+        if(streaming)tail[i].rotateX((i===0?.41:.035)*streaming)
       }
       if(u<1){
         for(const {o,air,delay} of fins){
@@ -366,6 +477,7 @@ function traveller(parent, gltf, cat) {
     }
     function restore(options){
       const outward=options?.release?leaveWater(float,options.duration??.29,prior?poseBuffer(turn):emergence):null
+      for(const [tint,{base}] of coat)tint.copy(base)
       shadow.visible=wasGrounded
       parent.add(pivot)
       float.removeFromParent()
@@ -374,9 +486,67 @@ function traveller(parent, gltf, cat) {
       if(outward)prior?.clear()
       release=outward??prior
     }
-    return {swim,restore,carrier:float,breath}
+    return {swim,restore,carrier:float,breath,heels}
   }
   return {pivot,turn,body,joints,update,immerse,shadow}
+}
+
+// Brief, deck-local gold scuffs from the two heels. Length is bounded by
+// actual travel so nothing draws through a lip, teleport or a stopped slide.
+function skidMarks(parent){
+  const stamp=new T.Object3D()
+  const dust=new T.InstancedMesh(new T.OctahedronGeometry(1),
+    new T.MeshBasicMaterial({color:new T.Color(2.7,1.26,.32),transparent:true,depthWrite:false}),11)
+  dust.name='Meow-O · 滑痕'
+  parent.add(dust)
+  dust.frustumCulled=false
+  let start=0,sign=0,prev=0,running=false
+  function put(x,y,z,length,size,slope){
+    stamp.position.set(x,y,z)
+    stamp.rotation.z=slope
+    stamp.scale.set(length,size,size)
+    stamp.updateMatrix()
+    dust.setMatrixAt(dust.count++,stamp.matrix)
+  }
+  return (x,y,z,vx,active,still,run)=>{
+    const side=Math.sign(vx)
+    const on=(active||run&&!still)&&Math.abs(vx)>1
+    if(!on||side!==sign||run!==running||Math.abs(prev-x)>.85)start=x
+    running=run
+    prev=x;sign=on?side:0
+    const d=Math.abs(x-start)
+    dust.visible=d>.038
+    if(!dust.visible)return
+    dust.count=0
+    if(run){
+      // Two alternating boot strikes flick trails of gold up from the floor.
+      // Reuse the skid batch, with no extra draw or screen-space speed lines.
+      const drive=smoothstep(Math.abs(vx),2.65,5.6)
+      const wake=Math.min(d,.54+.54*drive)
+      for(let i=0;i<11;i++){
+        const t=(i*.38197+d*.73)%1
+        const size=Math.sin(Math.PI*t)*Math.min(1,d*3.2)*(.48+.52*drive)
+        const h=.042+.076*(i%4)
+        put(x-side*(.085+t*wake),y+.034+h*t*(2-t),z+.114*Math.sin(3*i),
+          (.025+.019*(i%4))*size,(.012+.006*(i%3))*size,-side*.28*(1-t))
+      }
+      dust.instanceMatrix.needsUpdate=true
+      return
+    }
+    const wake=Math.min(d,.42+.075*Math.abs(vx))
+    for(const off of [-1,1]){
+      const tail=wake*(off===1?.44:.31)
+      put(x-side*tail,y+.026,z+.11*off,tail,.015,0)
+    }
+    if(!still)for(let i=0;i<9;i++){
+      const t=(i*.38197+d*.61)%1
+      const h=.038+.065*(i%3)
+      const life=Math.sin(t*Math.PI)*Math.min(1,d*3.5)
+      put(x-side*t*wake,y+.03+h*4*t*(1-t),z+.13*Math.cos(i*2),
+        (.019+.009*(i%4))*life,.021*life,side*(t-.5)*1.65)
+    }
+    dust.instanceMatrix.needsUpdate=true
+  }
 }
 
 export async function createActors(parent,stock) {
@@ -389,12 +559,13 @@ export async function createActors(parent,stock) {
   const cat=traveller(parent,a,true)
   const guide=traveller(parent,b,false)
   const friend=createFriend(cat,guide,scale)
-  const bow=new T.Group()
-  bow.name='Meow-O · 手部挂点'
-  parent.add(bow)
-  let followerX,target=null,moor=0,waitAt=null
+  const skid=skidMarks(parent)
+  const coinGrip=new T.Group()
+  coinGrip.name='Meow-O · 手部挂点'
+  parent.add(coinGrip)
+  let followerX,target=null,toss=null,restow=null,moor=0,waitAt=null
   const hand=new T.Vector3()
-  function update(dt,{x,y,z=3.6,vx=0,vy=0,grounded=true,face=1,angle=0,time=0,aim=false,sliding=false,docked=false,landingIn=Infinity}) {
+  function update(dt,{x,y,z=3.6,vx=0,vy=0,grounded=true,face=1,angle=0,time=0,aim=false,sliding=false,sprinting=false,docked=false,landingIn=Infinity,quiet=false}) {
     friend.restore()
     dt=clamp(dt,0,.084)
     // The tall traveller keeps the lower walk. Behind the drums there are
@@ -441,14 +612,29 @@ export async function createActors(parent,stock) {
     // Match the guide's full offset on the outer arc. They may stop
     // shoulder to shoulder here and begin the invitation without walking.
     const front=(bypass<.46?.83+1.65*bypass:0)*pass*(1-clear)
-    const dx=aim&&target?target.x-x:0
+    // Cancelling a held coin simply retraces the load. Never synthesize a
+    // throw on cancellation or keep the hands busy through another action.
+    if(restow&&(!grounded||friend.active||(restow.u-=dt/.13)<=0))restow=null
+    const beat=toss||restow?tossBeat(toss||restow,quiet):null
+    const aiming=aim||!!toss
+    const dx=aiming&&target?target.x-x:0
     const facing=Math.abs(dx)>.15?Math.sign(dx):face
-    const elevation=aim&&target?clamp(Math.atan2(target.y-y-.37,Math.abs(dx)),-.43,.81):.45
+    const elevation=aiming&&target?clamp(Math.atan2(target.y-y-.37,Math.abs(dx)),-.94,1.12):.45
     const catZ=z+Math.max(0,front-Math.max(0,z-3.6))
-    const socket=cat.update(dt,x,y,catZ,facing,vx,vy,grounded,angle,time,aim,sliding,elevation,landingIn)
-    friend.update(dt,{y,vx,grounded,sliding,aim})
-    socket.getWorldPosition(hand)
-    bow.position.copy(parent.worldToLocal(hand))
+    skid(x,y,catZ,vx,sliding&&grounded,quiet,!!(sprinting&&grounded&&!sliding&&!aim))
+    const socket=cat.update(dt,x,y,catZ,facing,vx,vy,grounded,angle,time,aim,sliding,elevation,landingIn,sprinting,beat)
+    friend.update(dt,{y,vx,grounded,sliding,aim:aiming})
+    if(toss)coinCentre(socket,hand,parent,beat,cat.turn.rotation.y,grounded?y:-Infinity)
+    else parent.worldToLocal(socket.getWorldPosition(hand))
+    coinGrip.position.copy(hand)
   }
-  return {update,bow,friend,cat:cat.pivot,bone:guide.pivot,shadow:cat.shadow,immerse:cat.immerse,set target(point){target=point}}
+  return {update,coinGrip,friend,cat:cat.pivot,bone:guide.pivot,shadow:cat.shadow,immerse:cat.immerse,
+    set target(point){target=point},
+    set toss(value){
+      if(value)restow=null
+      else if(toss&&(toss.phase==='windup'||toss.phase==='hold')){
+        restow={phase:'windup',u:toss.phase==='hold'?1:toss.u,power:toss.power}
+      }
+      toss=value
+    }}
 }

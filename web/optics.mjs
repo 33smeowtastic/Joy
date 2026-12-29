@@ -18,7 +18,7 @@ uniform sampler2D closeup,closeDepth;
 uniform float occluded,rail,cage;
 uniform mat4 lightSpace;
 uniform vec2 stage;
-uniform vec3 normalList[15], eye;
+uniform vec3 normalList[15], eye, vatAt;
 uniform mat4 unproject, projectWorld;
 uniform float secs,liquid,surge,near,far,submerge;
 uniform vec2 px,coupeLine;
@@ -140,7 +140,7 @@ float levelGap(vec3 p,vec3 plane){
 // the live scene. No disk, cover or luminous sheet spans the opening.
 uniform vec3 mouth[5];
 vec3 bevel(vec3 ray,vec3 col,float bound){
-  vec3 centre=vec3(0.,${rimHeight},-1.)-eye;
+  vec3 centre=vatAt+vec3(0.,${rimHeight-datum},0.)-eye;
   vec3 closest=centre-ray*dot(centre,ray);
   if(dot(closest,closest)>12.88||dot(centre,ray)<-3.56)return col;
   float best=100.,dist=0.,u=0.;
@@ -222,10 +222,11 @@ vec3 onWine(vec3 origin,vec3 bounce,vec3 level,vec3 shine,float ripple){
 }
 vec3 wine(vec3 ray,vec3 bg,float bound,out vec3 air){
   air=vec3(1.);
-  vec3 centre=vec3(0.,${datum},-1.);
+  vec3 centre=vatAt;
   vec3 start=eye-centre;
   float closest=-dot(ray,start);
-  if(length(start+closest*ray)>3.98)return bg;
+  vec3 gap=start+closest*ray;
+  if(dot(gap,gap)>15.8404)return bg;
   float a=-500.,b=500.,second=-500.;
   vec3 norm=vec3(0.),exitNorm=vec3(0.);
   for(int i=0;i<15;i++){
@@ -259,9 +260,6 @@ vec3 wine(vec3 ray,vec3 bg,float bound,out vec3 air){
   if(openTop&&h>=0.&&h2>=0.)return bg;
   vec3 surface=eye+bound*ray;
   float hero=physical*(1.-smoothstep(.43,.72,length((surface-guestAt)*vec3(1.2,.84,1.16))*units));
-  float skin=units*max(max(a-bound,bound-end),levelGap(surface-centre,level));
-  float red=1.-smoothstep(-.057,.032,skin);
-  float stirLip=hero*exp(-6.*abs(skin));
   // Intersect the displaced plane in metres. At tangency bracket the
   // solution instead of dividing by a grazing ray's vertical component.
   bool split=(h<0.)!=(h2<0.);
@@ -300,7 +298,7 @@ vec3 wine(vec3 ray,vec3 bg,float bound,out vec3 air){
   float chord=(b-a)*clamp(normalPath/max(.015,dot(dir,exitNorm)),.57,1.31);
   float thick=filled*mix(b-a,chord,smoothstep(.05,.39,filled));
   if(thick>.02&&seen<.5){
-    vec4 q=projectWorld*vec4(front+chord*dir+vec3(0.,8.16,-1.),1.);
+    vec4 q=projectWorld*vec4(front+chord*dir+centre,1.);
     vec2 p=clamp(q.xy/max(q.w,.05)*.5+.5,.002,.998);
     float trans=.66*smoothstep(.0,1.65,thick);
     through=mix(through,texture2D(frame,sight(p)).rgb,trans);
@@ -466,6 +464,9 @@ vec3 wine(vec3 ray,vec3 bg,float bound,out vec3 air){
     // Material depth is evaluated on the visible coat and paws, not on the
     // centre of the puppet. Dry ears keep their colour as the boots turn
     // through the interface. Stop displaced samples at silhouette breaks.
+    float skin=units*max(max(a-bound,bound-end),levelGap(surface-centre,level));
+    float red=1.-smoothstep(-.057,.032,skin);
+    float stirLip=hero*exp(-6.*abs(skin));
     float column=thick*units;
     float soak=smoothstep(-.018,.14,-skin);
     float depthIn=min(2.94,column);
@@ -509,7 +510,9 @@ vec3 wine(vec3 ray,vec3 bg,float bound,out vec3 air){
 }
 void main(){
   vec4 farPos=unproject*vec4(st*2.-1.,1.,1.);
-  vec3 ray=normalize(farPos.xyz/farPos.w-eye);
+  vec3 trace=farPos.xyz/farPos.w-eye;
+  float span=length(trace);
+  vec3 ray=trace/span;
   float z=distZ(st);
   vec3 bg=texture2D(frame,st).rgb;
   if(amount>=.9999){gl_FragColor=vec4(bg,1.);return;}
@@ -521,7 +524,7 @@ void main(){
     ao+=smoothstep(.018,.17,dz)*(1.-smoothstep(.18,1.19,dz));
   }
   bg*=1.-.073*ao*(1.-amount);
-  float path=z*length(farPos.xyz/farPos.w-eye)/far;
+  float path=z*span/far;
   vec3 p=eye+path*ray;
   float middle=p.x<0.?${landing("west2")}:${landing("east2")};
   float boardDist=min(abs(p.y-middle),abs(p.y-${landing("west4")}));
@@ -533,9 +536,11 @@ void main(){
     bounce.y+=(upper?.067:.036)*(g-.5);
     float stepper=.052;
     vec3 reflection=vec3(.037,.015,.011)+min(gallery(bounce),vec3(1.43))*.129;
+    vec4 origin=projectWorld*vec4(p,1.);
+    vec4 travel=projectWorld*vec4(bounce,0.);
     for(int j=0;j<25;j++){
       stepper*=1.26;
-      vec4 hit=projectWorld*vec4(p+bounce*stepper,1.);
+      vec4 hit=origin+travel*stepper;
       vec2 uv=hit.xy/hit.w*.5+.5;
       if(min(uv.x,uv.y)<0.||max(uv.x,uv.y)>1.)break;
       float delta=hit.w-distZ(uv);
@@ -616,13 +621,13 @@ void main(){
     if(frontZ<texture2D(depth,st).r){
       vec3 m=texture2D(closeup,st).rgb;
       float w=near*far/(far-frontZ*(far-near));
-      vec3 metal=eye+ray*w*length(farPos.xyz/farPos.w-eye)/far;
+      vec3 metal=eye+ray*w*span/far;
       float front=smoothstep(2.55,3.73,metal.z);
       float hidden=rail>.001&&metal.y>8.82?rail*front:occluded;
       // The actual metalwork and the swimmer share perspective. Separate
       // only the near strut where it eclipses the subject, not the entire
       // pentagon or the depth of the swimmer below it.
-      if(cage>.5&&length(metal-vec3(0.,8.16,-1.))<4.08){
+      if(cage>.5&&length(metal-vatAt)<4.08){
         vec2 local=(st-subject.xy)*vec2(px.y/px.x,1.)*subject.w*units;
         local.y-=.094;
         float radius=length(local*vec2(1.29,.82));
@@ -658,7 +663,7 @@ void main(){
 const grade=`
 uniform sampler2D tex, halo, veil, depth, traveller, travellerDepth;
 uniform vec4 tile,subject;
-uniform float near,far,focus,strengthDOF,opening,loft,behindGlass;
+uniform float near,far,focus,sharpSpan,strengthDOF,opening,loft,behindGlass;
 uniform vec2 px;
 varying vec2 st;
 uniform float amount;
@@ -680,7 +685,7 @@ void main(){
   vec3 aa=(texture2D(tex,st-edgeStep).rgb+texture2D(tex,st+edgeStep).rgb)*.5;
   rgb=mix(rgb,aa,strength*.64*(1.-amount));
   float z=near*far/(far-texture2D(depth,st).r*(far-near));
-  float coc=clamp((abs(1.-focus/max(.17,z))-.067)*.0079/px.y*strengthDOF,0.,4.33);
+  float coc=clamp((abs(1.-clamp(z,focus,focus+sharpSpan)/max(.17,z))-.067)*.0079/px.y*strengthDOF,0.,4.33);
   if(coc>.37){
     vec3 fog=rgb;float total=1.;
     for(int i=0;i<10;i++){
@@ -786,6 +791,7 @@ export function makeOptics(renderer,scene,camera,root,hdr,maps,actors,rig,dive){
   const pass=(fs,args)=>new T.ShaderMaterial({vertexShader,fragmentShader:fs,depthWrite:false,depthTest:false,uniforms:Object.fromEntries(Object.entries(args).map(([k,value])=>[k,{value}]))})
   const cut=pass(optics,{stage:cast.floor,castMask:cast.mask,lightSpace:cast.lightSpace,stir,frame:main.texture,depth:main.depthTexture,ballroom:maps.probe,submerge:0,px,coupeLine:new T.Vector2(-.45,0),normalList:normals,eye:camera.position,unproject:inv,projectWorld:new T.Matrix4(),near:camera.near,far:camera.far,secs:0,liquid:0,surge:0})
   cut.uniforms.mouth={value:mouth}
+  cut.uniforms.vatAt={value:pane.parent.position}
   const mirror=wineMirror(renderer,scene,root,hdr)
   Object.assign(cut.uniforms,mirror.uniforms)
   for(const k of ['waveDrop','waveGain'])cut.uniforms[k]=dive.uniforms[k]
@@ -802,7 +808,7 @@ export function makeOptics(renderer,scene,camera,root,hdr,maps,actors,rig,dive){
   const subject=new T.Vector4(),chest=new T.Vector3()
   cut.uniforms.subject={value:subject}
   cut.uniforms.behindGlass={value:0}
-  const final=pass(grade,{px,subject,tex:crystal.texture,halo:b.texture,veil:d.texture,depth:main.depthTexture,tile:show.rect,traveller:show.colour,travellerDepth:show.depth,near:camera.near,far:camera.far,focus:12,strengthDOF:0,opening:0,loft:0})
+  const final=pass(grade,{px,subject,tex:crystal.texture,halo:b.texture,veil:d.texture,depth:main.depthTexture,tile:show.rect,traveller:show.colour,travellerDepth:show.depth,near:camera.near,far:camera.far,focus:12,sharpSpan:0,strengthDOF:0,opening:0,loft:0})
   final.uniforms.behindGlass=cut.uniforms.behindGlass
   final.uniforms.amount=cut.uniforms.amount
   for(const k of ['inversePV','wetEye','secs','stir','swimmer','cellarImage','cellarLight'])
@@ -822,6 +828,13 @@ export function makeOptics(renderer,scene,camera,root,hdr,maps,actors,rig,dive){
   }
   return {
     faces:base,
+    // Once during the existing load, draw the real posed travellers into
+    // their small shadow mask. Otherwise both skinned mask programs are
+    // first linked mid-dolly, as the foreground depth of field engages.
+    prepareFootlight(player){
+      cast.cast(player,{dof:1,cross:0},1)
+      cast.floor.y=0
+    },
     resize(w,h){
       gate.resize(w,h)
       main.setSize(w,h);crystal.setSize(w,h);px.set(1/w,1/h)
@@ -841,6 +854,7 @@ export function makeOptics(renderer,scene,camera,root,hdr,maps,actors,rig,dive){
       cut.uniforms.near.value=camera.near
       final.uniforms.far.value=camera.far;final.uniforms.near.value=camera.near
       final.uniforms.opening.value=1-T.MathUtils.smootherstep(view.intro,1.62,4.32)
+      final.uniforms.sharpSpan.value=wet?0:(view.sharpSpan||0)
       final.uniforms.focus.value=view.focus/scale;final.uniforms.strengthDOF.value=view.dof*(1.-amount)*
         (.16+.84*Math.min(T.MathUtils.smoothstep(age,.36,.61),wet?1:1-T.MathUtils.smoothstep(view.cross,.08,.835)))
       subject.z=0
@@ -872,7 +886,7 @@ export function makeOptics(renderer,scene,camera,root,hdr,maps,actors,rig,dive){
       const q=pane.parent.quaternion
       normals.forEach((n,i)=>n.copy(base[i]).applyQuaternion(q))
       mouth.forEach((p,i)=>p.copy(corners[i]).applyQuaternion(q).add(pane.parent.position))
-      cut.uniforms.secs.value=sim.time;cut.uniforms.liquid.value=sim.liquid*(wet?1-dive.growth:1);cut.uniforms.surge.value=sim.slosh
+      cut.uniforms.secs.value=sim.time;cut.uniforms.liquid.value=wet?sim.liquid*(1-dive.growth):(sim.cradle?.liquid??sim.liquid);cut.uniforms.surge.value=sim.slosh
       mirror.reflect(camera,cut.uniforms.liquid.value,sim.time,quality)
       draw(cut,crystal)
       // A flying drop has its own depth. Shading it through the distant

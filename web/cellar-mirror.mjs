@@ -12,10 +12,10 @@ export function wineMirror(renderer,scene,root,hdr){
   })
   renderer.initRenderTarget(capture)
   const lens=new T.PerspectiveCamera(),vp=new T.Matrix4(),up=new T.Vector3()
-  const normal=new T.Vector3(),pivot=new T.Vector3(0,datum,-1),look=new T.Vector3()
+  const normal=new T.Vector3(),pivot=root.getObjectByName('Crystal')?.position??new T.Vector3(0,datum,-1),look=new T.Vector3()
   const weight={value:0}
   const uniforms={liveWine:{value:capture.texture},mirrorProjection:{value:vp},mirrorWeight:weight}
-  const include=['Crown_•_soffit','Crown_•_condensers','JoyRotor','JoyTrack','JoyPawl']
+  const include=['Crown_•_soffit','Crown_•_condensers','JoyRotor','JoyTrack','JoyPawl','JoyGimbal','JoySuspensionWest','JoySuspensionEast','JoySuspensionRear']
   for(const name of include)root.getObjectByName(name)?.traverse(o=>{if(o.isMesh)o.layers.enable(11)})
   root.getObjectByName('Vault').traverse(o=>{
     if(o.material?.name==='Skylight'||o.material?.name==='Wick.Light')o.layers.enable(11)

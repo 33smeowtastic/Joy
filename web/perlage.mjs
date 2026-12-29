@@ -3,15 +3,26 @@ export function garnish(root,scene,maps){
   let seed=63
   const random=()=>((seed=1664525*seed+1013904223>>>0)/4294967296)
   const focus={value:new T.Vector3(0,0,1)},clearing={value:0}
-  const bubbles=new T.InstancedMesh(new T.SphereGeometry(1,24,16),new T.ShaderMaterial({
+  // One convex volume per bead. The inradius of a unit icosahedron is
+  // 0.79465447, so every ray reaching the exact unit sphere also crosses
+  // this shell. Its facets are never shaded or used for depth. This keeps
+  // the same smooth, round film at every distance without a mesh LOD pop.
+  const bubbles=new T.InstancedMesh(new T.IcosahedronGeometry(1.261,0),new T.ShaderMaterial({
     uniforms:{picture:{value:maps.probe},focus,clearing},transparent:true,depthWrite:false,vertexShader:`
-      varying vec3 norm;varying vec3 view;
+      varying vec3 view;
+      flat out vec4 bead;
+      flat out vec2 lens;
       void main(){
-        vec4 p=modelViewMatrix*instanceMatrix*vec4(position,1.);
-        norm=normalize(normalMatrix*normal);view=-p.xyz;
+        vec4 centre=modelViewMatrix*instanceMatrix[3];
+        bead=vec4(centre.xyz,instanceMatrix[0].x);
+        lens=vec2(projectionMatrix[2][2],projectionMatrix[3][2]);
+        vec4 p=centre+vec4(mat3(modelViewMatrix)*position*bead.w,0.);
+        view=-p.xyz;
         gl_Position=projectionMatrix*p;
       }`,fragmentShader:`
-      varying vec3 norm;varying vec3 view;
+      varying vec3 view;
+      flat in vec4 bead;
+      flat in vec2 lens;
       uniform sampler2D picture;
       uniform vec3 focus;
       uniform float clearing;
@@ -20,7 +31,19 @@ export function garnish(root,scene,maps){
         return texture2D(picture,vec2(.5+atan(d.z,d.x)*.159155,.5+asin(clamp(d.y,-1.,1.))*.31831)).rgb;
       }
       void main(){
-        vec3 n=normalize(norm),v=normalize(view);float a=clamp(dot(v,n),0.,1.);
+        // Find the closest point on the eye ray first. Subtracting two
+        // squared eye distances would lose a small bubble in a 98 m shot.
+        vec3 v=normalize(view);
+        float along=-dot(bead.xyz,v);
+        vec3 offset=-along*v-bead.xyz;
+        float chord2=bead.w*bead.w-dot(offset,offset);
+        if(chord2<=0.)discard;
+        float halfChord=sqrt(chord2);
+        float depth=(along-halfChord)*v.z;
+        if(depth<=0.)discard;
+        gl_FragDepth=.5+.5*(lens.y/depth-lens.x);
+        vec3 n=normalize(offset+halfChord*v);
+        float a=clamp(dot(v,n),0.,1.);
         float f=pow(1.-a,2.3);
         vec3 q=reflect(-v,n);
         float g=pow(max(0.,dot(q,normalize(vec3(-.6,.85,.1)))),12.);
@@ -33,7 +56,7 @@ export function garnish(root,scene,maps){
         float opaque=dot(env,vec3(.39,.52,.09));
         float opacity=clamp(.076+.72*f+g*1.76+.57*h+stripe+.29*opaque,.052,.954);
         // Keep the original orb and its course. Only its film goes clear
-        // where it crosses the face currently selected through the bow.
+        // where it crosses the face currently selected for a toss.
         if(clearing>.005){
           float range=length(focus);
           float off=length(focus-v*range);
@@ -97,6 +120,10 @@ export function garnish(root,scene,maps){
         b.inside?5.88+phase*2.19:b.roof?12.41+phase*1.91:phase*13.17
       const x=b.x+Math.sin(clock*.82+b.phase+y*.85)*.17+sim.angle*(y-5)
       dummy.position.set(x,y,b.z)
+      if(b.inside&&sim.cradle){
+        dummy.position.x+=sim.cradle.x
+        dummy.position.y+=sim.cradle.y
+      }
       const wide=b.outer?T.MathUtils.smoothstep(camera.position.z,21,58):1
       dummy.scale.setScalar(b.r*Math.min(1,phase*9,(1-phase)*10)*wide)
       if(camera&&!frustum.intersectsSphere(test.set(dummy.position,dummy.scale.x)))continue

@@ -195,66 +195,6 @@ function strips(layout){
   return {spokes,seeds}
 }
 
-// A pressure pulse from the tasting rail. Each cross-section describes
-// fluid released a little later than the last. Gravity compresses the
-// spacing near the apex and the thin threads separate before the rim.
-// All three threads use the existing meniscus shader and one draw.
-export function pressurePulse(layer){
-  const ring=9,rows=49,lanes=3,batch=ring*rows
-  const shell=new T.BufferGeometry(),indices=[]
-  const attribute=size=>new T.BufferAttribute(new Float32Array(lanes*batch*size),size).setUsage(T.DynamicDrawUsage)
-  const vertices=attribute(3),surface=attribute(2)
-  shell.setAttribute('position',vertices)
-  shell.setAttribute('thickness',surface)
-  for(let i=0;i<lanes;i++)for(let j=1;j<rows;j++)for(let k=0;k<ring;k++){
-    const a=i*batch+(j-1)*ring+k,b=a-k+(k+1)%ring
-    indices.push(a,b,a+ring,b,b+ring,a+ring)
-  }
-  shell.setIndex(indices)
-  const pulse=new T.Mesh(shell,wine())
-  pulse.frustumCulled=false;pulse.visible=false;pulse.renderOrder=4
-  pulse.name='Coupe • pressure pulse'
-  layer.add(pulse)
-  let age=2,initial=0,vx=0,quiet=false
-  function fire(p,reduced){
-    age=0;initial=p.x;vx=clamp(.12*p.vx-.77*p.x,-2.51,2.51)
-    quiet=reduced
-  }
-  function tick(dt){
-    if(age>.879)return
-    age+=dt
-    const life=1-smoothstep(age,quiet?.29:.48,quiet?.60:.84)
-    pulse.visible=life>.002&&age>.001
-    if(!pulse.visible)return
-    for(let i=0;i<lanes;i++)for(let j=0;j<rows;j++){
-      const s=j/(rows-1),lag=(.123-.021*i)*s*(1-.31*smoothstep(age,.14,.47))
-      const t=max(0,age-lag)
-      const dir=2.0944*i+.5+1.84*t+.91*s
-      const crest=.071+.073*t+.118*i*t
-      const speed=21.38-.252*i-(1.81+.79*i)*s*s
-      const x=initial+vx*t+crest*cos(dir)+.042*sin(10.4*s+4.5*t+i)+.016*sin(25.7*s-6.7*t+i)
-      const z=3.425-.31*t+.092*sin(dir)+.054*s
-      const y=.042+t*(speed-10.29*t)
-      // Surface tension pinches each thread in several different places
-      // as the faster parcels pull away. Rounded tips detach first.
-      const a=18.1*s-4.9*t+2*i+sin(12.7*s+i)
-      const neck=.68+.24*sin(a)+.083*cos(2.48*a)
-      const peel=smoothstep(age,.092,.494)*smoothstep(cos(1.72*a+.83*i),-.43,.78)
-      const bulb=exp(-((s-.048)**2)*417.)
-      const r=(.059-.008*i)*(.37+.63*life)*neck*(1-.966*peel)*
-        (.52+.49*(1-s)+.57*bulb)*(quiet?.64:1)*Math.pow(max(0,sin(PI*s)),.253)
-      for(let k=0;k<ring;k++){
-        const f=k*2*Math.PI/ring,index=i*batch+j*ring+k
-        vertices.setXYZ(index,x+r*cos(f),y,z+r*sin(f))
-        surface.setXY(index,.72+.22*neck,life*min(1,t*18)*(1-peel)*(quiet?.61:.79))
-      }
-    }
-    vertices.needsUpdate=surface.needsUpdate=true
-    shell.computeVertexNormals()
-  }
-  return {fire,tick}
-}
-
 export function airborneDrops(capacity){
   const beads=new T.InstancedMesh(new T.SphereGeometry(1,13,9),wine(),capacity)
   beads.material.defines.SHED_DROP=1

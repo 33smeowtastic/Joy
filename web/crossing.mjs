@@ -1,5 +1,5 @@
 import {strokeFrom} from './breakwater.mjs'
-import {createCrown,airborneDrops,pressurePulse} from './splash-crown.mjs'
+import {createCrown} from './splash-crown.mjs'
 import * as T from 'three'
 import {insidePoint,leaving} from './membrane.mjs'
 import {confine} from './vessel.mjs'
@@ -21,23 +21,37 @@ export function perlage(scene,coupe,signal){
   ripples.frustumCulled=false
   scene.add(drop,ripples)
   let clock=0,fallen=false,impactTime=-1
+  let last=0,origin=0,rise=0,vx=0,land=0
   return (dt,sim,wet)=>{
     clock+=dt*(sim.reduced?.45:1)
     const t=clock%2.72
     if(t<1.7)fallen=false
     const f=max(0,t-1.72),d=min(1,t/1.7)
-    const y=4.261-.056*d-4.905*f*f
+    // The pendant drop follows the bottom socket only until it breaks
+    // free. It keeps the socket's sideways speed during the fall.
+    if(!f||!last){
+      vx=sim.cradle?.vx??0
+      origin=(sim.cradle?.x??0)-vx*f
+      rise=sim.cradle?.y??0
+    }
+    last=f
+    const x=origin+vx*f-sim.angle*4.905*f*f
+    const y=4.261+rise-.056*d-4.905*f*f
     const h=coupe.surface()
     drop.visible=y>h
     drop.scale.set(.063*d,.076*d*(1+.53*sin(PI*d)+f),.063*d)
-    drop.position.set(-sim.angle*4.905*f*f,y,-1)
-    if(!fallen&&y<=h){fallen=true;impactTime=clock;coupe.impact(.73);if(!wet)signal('drip',.52,{x:0,y:h,z:-1})}
+    drop.position.set(x,y,-1)
+    if(!fallen&&y<=h){
+      fallen=true;impactTime=clock;land=x
+      coupe.impact(.73)
+      if(!wet)signal('drip',.52,{x,y:h,z:-1})
+    }
     const u=clock-impactTime
     ripples.count=0
     if(u<.46)for(let i=0;i<12;i++){
       const a=i*2.4,r=u*(.42+.068*i),y=(1.41+.58*sin(i))*u-4.905*u*u
       if(y<-.01)continue
-      dots.position.set(r*cos(a),h+y,-1+r*sin(a))
+      dots.position.set(land+r*cos(a),h+y,-1+r*sin(a))
       dots.scale.set(.014,.021,.014).multiplyScalar(min(1,3-6*u))
       dots.updateMatrix()
       ripples.setMatrixAt(ripples.count++,dots.matrix)
@@ -46,15 +60,9 @@ export function perlage(scene,coupe,signal){
   }
 }
 
-// Champagne jets rise out of the floor fittings. The next burst follows
-// the actual jump axis, shedding drops under gravity as it loses pressure.
-function fountain(scene,layer){
-  const pulse=pressurePulse(layer),stream=airborneDrops(36)
-  stream.name='Coupe • fountain spray'
-  stream.frustumCulled=false
-  stream.visible=false
-  stream.renderOrder=5
-  layer.add(stream)
+// Only low bubbles remain at the floor fittings. The wine is reached
+// by climbing one of the two galleries.
+function fountain(scene){
   // A stretched specular rim, two lamp reflections and a tinted meniscus.
   // The nozzle spray remains transparent against the seats and other glass.
   const drops=new T.InstancedMesh(new T.SphereGeometry(1,16,11),new T.ShaderMaterial({
@@ -77,28 +85,13 @@ function fountain(scene,layer){
         gl_FragColor=vec4(col,min(.95,a));
       }`
   }),56)
+  drops.name='Coupe • floor bubbles'
   drops.frustumCulled=false;drops.renderOrder=5;scene.add(drops)
-  const tmp=new T.Object3D(),sparks=[]
+  const tmp=new T.Object3D()
   const dot=(x,y,z,r,h)=>{
     if(r<=0||drops.count>=56)return
     tmp.position.set(x,y,z);tmp.scale.set(r,h,r);tmp.updateMatrix()
     drops.setMatrixAt(drops.count++,tmp.matrix)
-  }
-  function burst(p,n){
-    // One short pressure pulse. The fastest beads part under the boots
-    // and separate from the slower, spreading effervescence. They travel
-    // on their own trajectories in the clear space in front of the vat.
-    sparks.length=0
-    pulse.fire(p,n<20)
-    for(let i=0;i<n;i++){
-      const a=i*2.399963,u=(i+.41)/n,scatter=(i*11%23)/23
-      const lateral=.18+1.23*u+.23*scatter
-      sparks.push({x:p.x+.074*cos(a),y:max(.04,p.y-.27),z:3.532+.072*sin(a),t:0,
-        vx:cos(a)*lateral-.73*p.x+.086*p.vx,
-        vy:21.18-.23-6.94*u**1.17-1.36*scatter,
-        vz:-.18+.19*sin(a)*(.38+u),r:.009+.033*(1-u)*(.22+.93*scatter),
-        life:.76+.318*(1-u)+.085*scatter})
-    }
   }
   function step(dt,sim){
     drops.count=0
@@ -126,30 +119,14 @@ function fountain(scene,layer){
         }
       }
     }
-    pulse.tick(dt)
-    stream.count=0
-    for(let i=sparks.length;i--;){
-      const b=sparks[i]
-      if((b.t+=dt)>=b.life||b.y<0){sparks.splice(i,1);continue}
-      b.x+=b.vx*dt;b.y+=(b.vy-10.1*dt)*dt;b.z+=b.vz*dt;b.vy-=20.2*dt
-      const r=b.r*ease(b.life-b.t,0,.271)
-      tmp.position.set(b.x,b.y,b.z)
-      tmp.scale.set(r,r*(1+.078*abs(b.vy)),r)
-      tmp.rotation.z=-Math.atan2(b.vx,Math.max(2,b.vy))
-      tmp.updateMatrix()
-      stream.setMatrixAt(stream.count++,tmp.matrix)
-    }
-    tmp.rotation.z=0
-    stream.visible=stream.count>0
-    if(stream.visible)stream.instanceMatrix.needsUpdate=true
     drops.instanceMatrix.needsUpdate=true
   }
-  return {burst,step}
+  return {step}
 }
 
 export function createCrossing({scene,camera,sim,actors,view,dive,rig,coupe,signal}){
   const p=sim.player,q=dive.player
-  const crownLayer=new T.Scene(),spray=fountain(scene,crownLayer)
+  const crownLayer=new T.Scene(),spray=fountain(scene)
   const swim=new T.Vector3(),from=new T.Vector3(),turn=new T.Quaternion()
   let age=9,wet=false,edge='',edgeTime=0,loss=0,result='',until=0
   let fromZoom=0,fromFov=0,blocked=false,air=false,spin=0
@@ -320,7 +297,6 @@ export function createCrossing({scene,camera,sim,actors,view,dive,rig,coupe,sign
     if(!wet){
       if(!air&&sim.route){
         if(sim.arc==='surface')dive.prepareLeap()
-        if(sim.route==='well'){coupe.impact(.6);spray.burst(p,calm()?11:36)}
         air=true
       }
       if(!sim.route)air=false

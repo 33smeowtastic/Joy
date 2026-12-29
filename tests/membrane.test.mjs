@@ -27,14 +27,24 @@ test('Ordinary jumps, a downward dismount and jogging past the fountain stay dry
     }
   }
 })
-test('both jets and upper galleries cross the physical opening before reaching the wine',()=>{
+test('the whole floor including the former jets stays dry on single and repeated jumps',()=>{
+  for(const side of [-1,1])for(const x of [0,1.79,1.8,1.81,2.58,2.88,3.18])for(const move of [0,-side,side]){
+    const sim=simulate(x*side)
+    assert.equal(jumpRoute(sim.player,move),'')
+    for(let i=0;i<240;i++){
+      sim.step(1/60,{jump:i===0||sim.player.grounded&&Math.abs(sim.player.x)<3.2,move})
+      assert(!sim.contact&&sim.arc!=='surface')
+      assert(sim.player.y<3.1)
+    }
+  }
+})
+test('only the upper galleries cross the physical opening before reaching the wine',()=>{
   let trials=0
   for(const s of [-1,1])for(const hz of [15,60,120])for(const angle of [0,.18,.42,.61,.88,1.09]){
-    for(const [x,y,move] of [[0,0,0],[1.8,0,0],[1.79,0,s],[1.81,0,-s],[2.88,0,-s],[2.58,0,0],
-      [5.65,8.419,-s],[6.6,8.419,0],[7.31,8.419,-s],[7.31,8.419,0]]){
+    for(const [x,y,move] of [[5.65,8.419,-s],[6.6,8.419,0],[7.31,8.419,-s],[7.31,8.419,0]]){
       trials++
       const sim=simulate(x*s,y),p=sim.player
-      assert.equal(jumpRoute(p,move),y?'rim':'well')
+      assert.equal(jumpRoute(p,move),'rim')
       let clearance=0,peak=0
       for(let i=0;i<hz*1.94&&!sim.contact;i++){
         const last={...p}
@@ -56,7 +66,7 @@ test('both jets and upper galleries cross the physical opening before reaching t
       assert(Math.abs(u.x)<5&&u.y<3.54&&Math.abs(u.z)<1.25)
     }
   }
-  assert.equal(trials,360)
+  assert.equal(trials,144)
 })
 test('victory and rescue share the top exit and clear the moving lip before landing',()=>{
   for(const angle of [0,.21,.47,.627,.97])for(const defeat of [true,false])for(const x of [-9,0,9]){

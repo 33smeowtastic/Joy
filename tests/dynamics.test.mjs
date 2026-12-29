@@ -50,7 +50,10 @@ test('from each low wall a sustained uphill run can return to stable, level grou
     advance(s,500,{action:true});
     assert.ok(dir*s.angle<-.09);
     near(s.liquid+s.angle,0,.004);
-    for(let n=0;n<400 && dir*s.player.x>.38;n++) s.step(tick,{move:-dir});
+    // Release by position. Five seconds is a stall guard for the uphill
+    // walk, not the duration for which the direction is held.
+    for(let n=0;n<5/tick && dir*s.player.x>.38;n++) s.step(tick,{move:-dir});
+    assert.ok(Math.abs(s.player.x)<=.38,'reach the centre unassisted');
     advance(s,360);
     assert.ok(Math.abs(s.player.x)<.5);
     near(s.angle,0,.001);
@@ -63,19 +66,23 @@ test('from each low wall a sustained uphill run can return to stable, level grou
 });
 
 function jumpToDeck(s,down) {
-  let maxDepth=0;
+  let maxDepth=0,dz=0;
   for(let i=0;i<200;i++) {
     const last=s.player.z;
     s.step(tick,{jump:i===0,down});
     const p=s.player;
     assert.ok(Math.abs(p.z-last)<.18,'no snapping between depth lanes');
+    assert.ok(Math.abs(p.z-last-dz)<.05,'accelerate and brake on each bend');
+    dz=p.z-last;
     maxDepth=Math.max(maxDepth,p.z);
     if(p.z<5.03) for(const d of platforms) {
       if(d.y<=p.y || p.x<d.min || p.x>d.max) continue;
       assert.ok(d.y-p.y>=.75+.86,'clear gallery skirt and ears');
+      if(p.z<4.53) assert.ok(d.y-p.y>=.75+.70+.25-.001,'head must fit under the full skirt');
     }
     if(p.grounded) {
       assert.ok(maxDepth>5);
+      assert.equal(s.events.filter(e=>e.type==='land').length,1,'one footfall at touchdown');
       near(p.z,3.6);
       return p.platform;
     }
@@ -95,6 +102,52 @@ test('the two four-stage routes have an unobstructed return path',()=>{
   }
 });
 
+test('the low western ceiling and the far eastern rim allow both ends of the upper drum',()=>{
+  for(const [side,dir] of [['west',-1],['east',1]]) for(const x of [9.025,10.1,11.15]){
+    const s=createDynamics({x:x*dir,y:8.419});
+    for(const level of [3,2,3,4]){
+      const down=s.player.platform===side+(level+1);
+      assert.equal(jumpToDeck(s,down),side+level);
+      advance(s,12);
+    }
+  }
+});
+
+test('a step, a held sprint and an unassisted low glide have different speed profiles',()=>{
+  for(const side of [-1,1])for(const reduced of [true,false]){
+    const sim=createDynamics({x:0,face:side,reduced})
+    const p=sim.player
+    const run=(n,command)=>{for(let i=0;i<n;i++)sim.step(tick,command)}
+    run(38,{move:side})
+    assert(p.vx*side>2.5&&p.vx*side<3.2&&!p.sprinting)
+    run(43,{move:side,boost:true})
+    assert(p.sprinting&&!p.sliding&&p.vx*side>5.8)
+    run(31,{move:side})
+    assert(!p.sprinting&&p.vx*side<3.5)
+    run(24,{})
+    const x=p.x
+    run(1,{slideTap:true})
+    run(28,{})
+    assert(p.sliding&&p.vx*side>3&&p.vx*side<5)
+    run(80,{})
+    assert(!p.sliding&&p.vx===0&&Math.abs(p.x-x)>1.3)
+    run(255,{move:side,down:true})
+    assert(p.braced&&p.sliding)
+    run(42,{move:-side,down:true})
+    assert(!p.braced&&p.vx*side<0)
+  }
+})
+
+test('the chest stops the top landing only, leaving the lower corridor and return route open',()=>{
+  for(const y of [0,4.9,8.419]){
+    const s=createDynamics({x:-10,y})
+    for(let i=0;i<150;i++)s.step(tick,{move:-1,boost:true})
+    assert.equal(s.player.x,y===8.419?-11.22:-12.3)
+    for(let i=0;i<32;i++)s.step(tick,{move:1})
+    assert(s.player.vx>2)
+  }
+})
+
 test('a downhill slide jump skips the first drum in either direction and either motion setting',()=>{
   for(const dir of [-1,1]) for(const reduced of [true,false]) {
     const s=createDynamics({x:-11.1*dir,reduced});
@@ -112,9 +165,7 @@ test('a downhill slide jump skips the first drum in either direction and either 
 test('reversals transfer momentum between loads without overlap, angle runaway or event storms',()=>{
   const s=createDynamics();
   let wet=0,hits=0,crossed=false,rolling=false,rocking=false;
-  for(let i=0;i<3600;i++) {
-    const phase=i%1200;
-    const move=phase<450 ? 1 : phase>600&&phase<1050 ? -1 : 0;
+  function inspect(move) {
     const previous=s.bodies[0].vx;
     s.step(tick,{move});
     if(previous*s.bodies[0].vx<0) crossed=true;
@@ -134,6 +185,14 @@ test('reversals transfer momentum between loads without overlap, angle runaway o
         assert.ok(Math.abs(a.x-b.x)+1e-6>=a.extent+b.extent);
       }
     }
+  }
+  // A change of heading near the centre does not reverse the load.
+  // Visit both doors in every cycle and verify the room actually tips.
+  for(let cycle=0;cycle<3;cycle++) for(const dir of [1,-1]) {
+    for(let i=0;i<12/tick && dir*s.player.x<11.1;i++)inspect(dir);
+    assert.ok(dir*s.player.x>=11.1);
+    for(let i=0;i<150;i++)inspect(0);
+    assert.ok(dir*s.angle<-.09);
   }
   assert.ok(crossed && rolling && rocking);
   assert.ok(hits>1 && wet>1 && hits<80);

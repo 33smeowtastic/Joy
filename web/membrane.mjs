@@ -1,6 +1,6 @@
 // Room coordinates in metres. The five upper panes have been removed along
 // their common pentagon. A swimmer can only meet air at the open surface.
-const {abs,hypot,cos,exp,max,min,sign,sin,sqrt,tan}=Math
+const {abs,hypot,cos,max,min,sign,sin,sqrt,tan}=Math
 const clamp=(x,l,h)=>min(h,max(l,x))
 const ease=t=>(t=clamp(t,0,1),t*t*(3-2*t))
 export const datum=8.16
@@ -14,12 +14,11 @@ const normal=(x,z)=>{
   return {x:-x/d,y:1/d,z:-z/d}
 }
 
-// Both copper sprays throw the traveller over the open rim. A running
-// launch retains a little of its forward impulse, never a rear entrance.
+// Only a deliberate leap off an inner gallery lip may cross the opening.
+// Floor fittings are decorative, including when the room is fully tilted.
 export function jumpRoute(p,move=0,down=false){
   if(down||!p.grounded)return ''
   const x=abs(p.x)
-  if(p.platform==='floor'&&(x<2||x<3.2&&move*p.x<=.31))return 'well'
   // Releasing the stick inside the indicated jump lane must still work.
   if(x>7.34||x<4.58||move*p.x>.31)return ''
   return /^(west|east)4$/.test(p.platform)?'rim':''
@@ -32,7 +31,8 @@ export function jumpHint(p){
 export function createMembrane(normals){
   if(normals.length!==15)throw Error('Expected fifteen panes below the open pentagon')
   const planes=normals.map(n=>({x:n.x,y:n.y,z:n.z}))
-  let wave=quiet
+  let wave=quiet,offset=0,level=datum
+  function place(x,rise){offset=x;level=datum+rise}
   function rotate(spin){
     const c=cos(spin),s=sin(spin)
     for(let i=0;i<planes.length;i++){
@@ -44,34 +44,35 @@ export function createMembrane(normals){
   // aperture rotates with them. Keep the shoulders clear of the lip.
   function wall(x,y,z){
     let d=-Infinity
-    for(const n of planes)d=max(d,n.x*x+n.y*(y-datum)+n.z*(z+1)-faceDistance)
+    for(const n of planes)d=max(d,n.x*(x-offset)+n.y*(y-level)+n.z*(z+1)-faceDistance)
     return d
   }
-  const opening=(x,z)=>-wall(x,rimHeight,z)
+  const opening=(x,z)=>-wall(x,rimHeight+(level-datum),z)
   function throughRim(a,b,r=.32){
-    if(a.y<rimHeight||b.y>=rimHeight||a.y<=b.y)return false
-    const u=(a.y-rimHeight)/(a.y-b.y)
+    const lip=rimHeight+(level-datum)
+    if(a.y<lip||b.y>=lip||a.y<=b.y)return false
+    const u=(a.y-lip)/(a.y-b.y)
     return opening(a.x+(b.x-a.x)*u,a.z+(b.z-a.z)*u)>r
   }
   function height(x,z,tilt=0){
-    return datum+x*tan(tilt)+wave(x,z+1)[0]
+    return level+(x-offset)*tan(tilt)+wave(x-offset,z+1)[0]
   }
   function surfaceNormal(x,z,tilt=0){
-    const w=wave(x,z+1)
+    const w=wave(x-offset,z+1)
     return normal(tan(tilt)+w[1],w[2])
   }
   function gap(p,tilt=0){
     const q=p.touch??p,{x,z}=q,y=q.y+(p.touch?0:chest)
-    const air=y-datum-x*tan(tilt)
+    const air=y-level-(x-offset)*tan(tilt)
     const solid=wall(x,y,z)
     if(solid>air+.21)return solid
-    return max(solid,(air-wave(x,z+1)[0])*cos(tilt))
+    return max(solid,(air-wave(x-offset,z+1)[0])*cos(tilt))
   }
   function normalAt(p,tilt=0){
     const q=p.touch??p,{x,z}=q,y=q.y+(p.touch?0:chest)
     let d=(y-height(x,z,tilt))*cos(tilt),face=null
     for(const n of planes){
-      const h=n.x*x+n.y*(y-datum)+n.z*(z+1)-faceDistance
+      const h=n.x*(x-offset)+n.y*(y-level)+n.z*(z+1)-faceDistance
       if(h>d){d=h;face=n}
     }
     return face?{...face}:surfaceNormal(x,z,tilt)
@@ -80,7 +81,7 @@ export function createMembrane(normals){
   // radius test on the underside or the vertical facets can arm it.
   function intersect(a,b,tilt=0,margin=0,admitted=false){
     if(a.y<=b.y||b.y>9.22||a.y<7.04||(!admitted&&!throughRim(a,b)))return null
-    if(b.y>datum+b.x*tan(tilt)+.18+margin)return null
+    if(b.y>level+(b.x-offset)*tan(tilt)+.18+margin)return null
     const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z
     const above=t=>a.y+dy*t-height(a.x+t*dx,a.z+t*dz,tilt)-margin
     // The player moves much faster than a wave. Allow the last fixed
@@ -98,7 +99,7 @@ export function createMembrane(normals){
   }
   function release(p,edge,tilt=0,defeat=false){
     if(edge!=='surface')throw RangeError('The glass is sealed below the lip')
-    const x=clamp(p.x*.171,-1.52,1.52)
+    const x=offset+clamp(p.x*.171,-1.52,1.52)
     const z=-.76+clamp(p.z*.43,-.54,.54)
     const y=height(x,z,tilt)-chest
     // The apex and return lane are both outside the rim. Even on a steep
@@ -107,22 +108,17 @@ export function createMembrane(normals){
     return {x,y,z,vx:clamp(p.vx*.24-.618*x,-1.46,1.46),vy,
       face:p.face||1,edge,defeat,carry:vy/20}
   }
-  return {rotate,gap,intersect,release,normalAt,wall,opening,throughRim,height,surfaceNormal,
+  return {rotate,place,gap,intersect,release,normalAt,wall,opening,throughRim,height,surfaceNormal,
     setWave(fn){wave=fn||quiet}}
 }
 
 export function launch(p,route){
   const side=sign(p.x)||p.face
   const start=p.x
-  if(route==='well'){
-    // Stay on the audience side of the glass until above the neck.
-    p.vy=sqrt(40*11.01)
-    p.vx=clamp(p.vx*.31-.48*p.x,-2.64,2.64)
-  }else{
-    p.face=-side
-    p.vy=sqrt(40*(11.02-p.y))
-    p.vx=-side*3.11
-  }
+  if(route!=='rim'||p.y<8)throw RangeError('Launch from the upper gallery only')
+  p.face=-side
+  p.vy=sqrt(40*(11.02-p.y))
+  p.vx=-side*3.11
   return {route,arc:'surface',t:0,from:p.z,side,base:p.y,laneZ:p.z,start,peak:p.vy/20}
 }
 
@@ -130,9 +126,6 @@ export function airSteer(p,f,move,dt){
   if(f.route==='drift'){
     const steer=move?24:17
     p.vx+=clamp(move*5.85-p.vx,-steer*dt,steer*dt)
-  }else if(f.route==='well'){
-    const push=1.44*move-1.51*p.x
-    p.vx+=(push-p.vx)*(1-exp(-dt*5.05))
   }else if(f.route==='out'){
     // The forward arc passes through the same narrow annulus between
     // the rail and the rim. Hand steering back below the machinery.
@@ -187,8 +180,7 @@ export function flightDepth(p,f,dt){
     const back=ease((5.62-p.y)/4.1)*(h>f.carry?1:0)
     return f.from+(radius-f.from)*arc+(3.6-radius)*back-clearance
   }
-  const front=f.from+(radius-f.from)*ease(h/.23)-clearance
-  return front+(-.86-front)*ease((h-f.peak+.25)/.504)
+  return f.from
 }
 
 export function insidePoint(p){

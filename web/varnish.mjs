@@ -106,6 +106,16 @@ function coat(shader,kind,maps,time,boards){
         totalEmissiveRadiance+=liquid*(.071+.33*motes.b)+vec3(1.8,.34,.042)*bead;
       }
     `)
+    .replace('#include <lights_fragment_begin>',`
+      // Most of the ten local lights are out of range or behind this
+      // surface. Both direct terms are then exactly zero. Skip their
+      // GGX evaluation and lookups. A clear coat has its own normal.
+      #if defined(RE_Direct) && !defined(USE_CLEARCOAT)
+        #undef RE_Direct
+        #define RE_Direct(l,p,n,v,cc,m,outLight) if(l.visible && dot(n,l.direction)>0.) RE_Direct_Physical(l,p,n,v,cc,m,outLight)
+      #endif
+      #include <lights_fragment_begin>
+    `)
     .replace('#include <aomap_fragment>',`
       #include <aomap_fragment>
       vec3 normalW=(vec4(normal,0.)*viewMatrix).xyz;
@@ -173,7 +183,7 @@ export function finishSurfaces(root,maps,time){
     if(m.name==='Skylight'){topLight(m,time,maps);return}
     if(m.name==='Wick.Light'){m.emissive.setRGB(1,.576,.3);m.emissiveIntensity=3.35}
     const kind=new T.Vector4(+wood,+steel,+glass,+tank)
-    m.customProgramCacheKey=()=> 'joy-surface-14'
+    m.customProgramCacheKey=()=> 'joy-surface-15'
     m.onBeforeCompile=s=>coat(s,kind,maps,time,boards)
   })
 }

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as T from 'three'
 import {createCrown} from '../web/splash-crown.mjs'
+import {createDynamics} from '../web/dynamics.mjs'
 import {createMembrane,datum} from '../web/membrane.mjs'
 import {vintageWave} from '../web/vintage-wave.mjs'
 import {smallScale} from '../web/breakwater.mjs'
@@ -85,6 +86,27 @@ test('Empty warm-up, no flash on contact, no ticking after settlement, reusable 
   assert.equal(g.attributes.position.version,version)
   strike();tick(.05)
   assert.ok(lip.visible&&lip.geometry===g&&layer.children.length===2)
+})
+
+test('both actual gallery arcs raise their crown at the descending chest contact',()=>{
+  for(const side of [-1,1])for(const fps of [20,60]){
+    const room=createDynamics({x:side*6.44,y:8.419})
+    room.membrane=createMembrane(normals)
+    for(let f=0;f<fps*2&&!room.contact;f++){
+      room.membrane.rotate(.18*(room.time+1/fps))
+      room.step(1/fps,{move:-side,jump:!f})
+    }
+    const hit=room.contact
+    assert.equal(hit?.route,'rim')
+    assert(hit.vy<0&&hit.normal.y>.97)
+    const {sim,strike,tick,lip,drops}=setup()
+    sim.liquid=room.liquid;sim.angle=room.angle
+    const at=v().copy(hit.touch)
+    strike(at,v(hit.vx,hit.vy,hit.vz),false,false,hit.normal)
+    tick(.135,3)
+    assert(Math.hypot(lip.position.x-at.x,lip.position.z-at.z)<1e-6)
+    assert(measure(lip,sim).height>.09&&drops.count>0,'a real landing should displace wine')
+  }
 })
 
 test('No side or underside emission, no complete ring across the open top',()=>{

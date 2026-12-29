@@ -73,33 +73,136 @@ test('one draw per successful clasp, with the same wish across language changes 
   }
 })
 
-test('a confirmed hit draws exactly one localised blessing and keeps the ordinary lifetime',t=>{
-  let roll=0
-  const random=t.mock.method(Math,'random',()=>roll)
-  for(const [key,normal,english] of [['silverdemon','升官发财','Rank and riches'],['glintile','前程似锦','A bright future']]){
+test('mounted games and ordinary wall contacts retain their own bilingual greetings',t=>{
+  const rng=t.mock.method(Math,'random',()=>0)
+  for(const [key,zh,enText] of [['silverdemon','升官发财','Rank and riches'],['glintile','前程似锦','A bright future'],
+    ['bull','10 环 · 十全十美','10 pts · A perfect ten!'],['dart','5 环 · 百发百中','5 pts · Right on target!']]){
     const {step,wishes,el,en}=rehearse()
-    const before=random.mock.callCount()
-    roll=.0999
-    assert(wishes.hit(key))
-    assert.equal(step(.13),'一发入魂')
+    const contact={}
+    const trigger=()=>['dart','bull'].includes(key)?wishes.dart(key==='bull'?10:5,contact):wishes.hit(key)
+    assert(trigger())
+    assert.equal(step(.13),zh)
     assert.equal(el.dataset.event,key)
     assert.equal(el.dataset.degree,'grand')
-    assert(!wishes.hit(key),'one contact cannot count twice')
+    assert(!trigger(),'one contact cannot count twice')
     en()
-    assert.equal(step(1.1),'Jackpot in one shot!')
+    assert.equal(step(1.1),enText)
     en(false)
-    assert.equal(step(.38),'一发入魂')
-    assert.equal(random.mock.callCount(),before+1)
+    assert.equal(step(.38),zh)
     assert.equal(step(.02),'')
     assert.equal(step(5),'')
-    roll=.1
-    assert(wishes.hit(key))
-    assert.equal(step(.12),normal)
-    en()
-    assert.equal(step(1.49),english)
-    assert.equal(step(.02),'')
-    assert.equal(random.mock.callCount(),before+2)
   }
+  assert.equal(rng.mock.callCount(),0)
+})
+
+test('ten ring results stay bilingual, a new throw clears the previous score even on a miss',()=>{
+  const {wishes,view,step,en}=rehearse()
+  for(const invalid of [undefined,null,false,true,0,-2,'10',7.1,11,NaN])assert(!wishes.dart(invalid,{}))
+  assert.equal(step(),'')
+  for(let n=1;n<=10;n++){
+    en(false)
+    assert(wishes.dart(n,{}))
+    assert.equal(step(.13),n+' 环 · '+(n===10?'十全十美':'百发百中'))
+    en()
+    assert.equal(step(.03),n+(n===1?' pt':' pts')+' · '+(n===10?'A perfect ten!':'Right on target!'))
+    view.aim=true
+    assert.equal(step(.14),n+(n===1?' pt':' pts')+' · '+(n===10?'A perfect ten!':'Right on target!'))
+    assert.equal(step(.25),'')
+    view.aim=false
+    assert.equal(step(.3),'')
+  }
+})
+
+test('only a successful opening throw gets First try. Both misses have their own bilingual wish',()=>{
+  const {wishes,step,en,view}=rehearse()
+  assert(!wishes.say('dartMiss'))
+  assert(!wishes.dart(0,{},{miss:'left'}))
+  for(const n of [1,6,10]){
+    en(false)
+    assert(wishes.dart(n,{},{first:true}))
+    assert.equal(step(.16),n+' 环 · 一发入魂')
+    en()
+    assert.equal(step(.05),n+(n===1?' pt':' pts')+' · First try!')
+    assert(wishes.dart(n,{},{first:false}))
+    assert(!step(.15).includes('First try'))
+    step(2)
+  }
+  for(const [miss,zh,english] of [['high','偏高 · 鸿运当头','High · Luck is in the air!'],['low','偏低 · 步步登高','Low · Onwards and up!']]){
+    const contact={}
+    view.aim=true;en(false)
+    assert(wishes.dart(0,contact,{first:true,miss}))
+    assert.equal(step(.15),zh)
+    en()
+    assert.equal(step(.14),english)
+    assert(!wishes.dart(0,contact,{miss}))
+    assert.equal(step(.34),'')
+    view.aim=false
+  }
+})
+
+test('a coin can arrive while the next is being aimed, both hits should be readable',()=>{
+  const {wishes,view,step}=rehearse()
+  view.aim=true
+  const first={}
+  assert(wishes.dart(5,first))
+  assert.equal(step(.15),'5 环 · 百发百中')
+  view.aim=false
+  view.pendingShot=true
+  assert.equal(step(.065),'5 环 · 百发百中')
+  assert(wishes.dart(9,{}))
+  assert(!wishes.dart(5,first))
+  view.pendingShot=false
+  assert.equal(step(.14),'9 环 · 百发百中')
+  assert.equal(step(1.52),'')
+})
+
+test('simultaneous arrivals keep both inscriptions in contact order, with no replay across a clear',()=>{
+  const {wishes,view,step,en,el}=rehearse()
+  const first={},other={}
+  assert(wishes.dart(3,first,{first:true}))
+  assert(wishes.dart(0,other,{miss:'high'}))
+  assert(!wishes.dart(0,other,{miss:'high'}))
+  view.pendingShot=true
+  assert.equal(step(.15),'3 环 · 一发入魂')
+  assert.equal(step(.16),'3 环 · 一发入魂')
+  assert.equal(wishes.ringContact,first)
+  view.pendingShot=false
+  assert.equal(step(.15),'偏高 · 鸿运当头')
+  assert.equal(wishes.ringContact,null)
+  assert(Number(el.style.opacity)>.95)
+  en()
+  assert.equal(step(.31),'High · Luck is in the air!')
+  assert.equal(step(2),'')
+  en(false)
+  assert(wishes.dart(0,{},{miss:'low'}))
+  const centre={}
+  assert(wishes.dart(10,centre))
+  assert.equal(step(.15),'偏低 · 步步登高')
+  assert.equal(wishes.ringContact,null)
+  assert.equal(step(.33),'10 环 · 十全十美')
+  assert.equal(wishes.ringContact,centre)
+  assert(wishes.dart(7,{}))
+  wishes.clear()
+  assert.equal(step(.44),'')
+})
+
+test('only a real handful of at least ten coins can draw nine golds, the chest is one free pull',t=>{
+  let roll=0
+  const rng=t.mock.method(Math,'random',()=>roll)
+  const {step,wishes,en}=rehearse()
+  assert(!wishes.harvest(0))
+  assert(wishes.harvest(9));assert.equal(step(.1),'落袋为安')
+  assert.equal(rng.mock.callCount(),0)
+  step(2)
+  assert(wishes.harvest(10));assert.equal(step(.2),'十连九金')
+  en();assert.equal(step(.2),'Nine golds in ten pulls!')
+  en(false);assert.equal(step(.7),'十连九金')
+  assert.equal(rng.mock.callCount(),1);step(2)
+  assert(wishes.chest());assert.equal(step(.1),'单抽出金')
+  en();assert.equal(step(.2),'Gold on your first pull!')
+  en(false);step(2);roll=.42
+  assert(wishes.chest());assert.equal(step(.1),'金玉满堂')
+  step(2);assert(wishes.harvest(45));assert.equal(step(.1),'落袋为安')
 })
 
 test('walking, sliding, jumping, landing, missing and standing by a target never roll a hit',t=>{
@@ -128,7 +231,7 @@ test('walking, sliding, jumping, landing, missing and standing by a target never
   step(2)
   assert.equal(step(.3,{key:'crank'}),'')
   assert.equal(step(.3,{url:'game'}),'')
-  for(const key of ['drop','jump','slide','gallery','vault','miss','turn','raise','play','lower14','lower0',
+  for(const key of ['jump','slide','gallery','vault','miss','turn','raise','play','lower14','lower0',
     'enter','kick','dodge','lantern','carp','camellia','won','lost','leave','full']){
     const one=rehearse()
     assert(!one.wishes.hit(key))
@@ -139,7 +242,7 @@ test('walking, sliding, jumping, landing, missing and standing by a target never
   assert.equal(random.mock.callCount(),0,'ordinary events never enter the draw')
 })
 
-test('nine golds is a single completion draw, never a pickup, loss, return or partial collection',t=>{
+test('the wine hunt never draws a coin wish on success, loss, return or partial collection',t=>{
   const random=t.mock.method(Math,'random',()=>0)
   for(const [mask,status] of [[0,'playing'],[3,'playing'],[3,'lost'],[3,'won'],[7,'lost'],[7,'playing'],[7,'won']]){
     const {step,game,crossing,en,wishes}=rehearse()
@@ -155,19 +258,19 @@ test('nine golds is a single completion draw, never a pickup, loss, return or pa
     assert.equal(random.mock.callCount(),before)
     const claim=step(1.48)
     if(complete){
-      assert.equal(claim,'十连九金')
+      assert.equal(claim,'三喜临门')
       assert.equal(wishes.showing,'won')
       en()
-      assert.equal(step(.2),'Nine golds in ten pulls!')
+      assert.equal(step(.2),'Threefold joy')
       en(false)
-      assert.equal(step(.8),'十连九金')
+      assert.equal(step(.8),'三喜临门')
       assert.equal(step(.63),'')
       assert.equal(step(3),'')
     }else assert.notEqual(claim,'十连九金')
     crossing.wet=false;crossing.result=status
     const returned=step(.2)
     assert.equal(returned,status==='lost'?'东山再起':status==='won'?'满载而归':'出入平安')
-    assert.equal(random.mock.callCount(),before+Number(complete))
+    assert.equal(random.mock.callCount(),before)
   }
 })
 
@@ -245,13 +348,63 @@ test('the last keepsake gets its own wish before the victory and return, includi
   }
 })
 
-test('the first drop yields to the playable jump lane and never reappears in flight',()=>{
-  for(const [platform,x] of [['east4',7.23],['west4',-7.23],['floor',1.87]]){
+test('a stopped reel gives the same bilingual wish for its carved symbol, including three sixes',()=>{
+  const signs=[
+    ['多籽多福','Seeds of good fortune'],
+    ['金铃报喜','Bells bring good news'],
+    ['硕果累累','May your work bear fruit'],
+    ['福满金杯','A cup full of blessings'],
+    ['六六大顺','Smooth sailing ahead']
+  ]
+  for(const matches of [1,2,3])for(const [symbol,[zh,english]] of signs.entries()){
+    const {wishes,player,step,en,el}=rehearse()
+    Object.assign(player,{platform:'west2',y:4.9,x:-8.08})
+    assert(wishes.spin(symbol,matches))
+    assert.equal(step(.18),zh)
+    assert.equal(el.dataset.event,'slot')
+    assert.equal(el.dataset.degree,'grand')
+    assert.equal(el.dataset.counter,'true')
+    en()
+    assert.equal(step(.04),english)
+    assert(!wishes.spin(symbol,matches))
+    assert.equal(step(1.5),'')
+  }
+  const {wishes,step}=rehearse()
+  for(const args of [[-1,2],[5,1],[1.6,3],[4,0],[4,4]])assert(!wishes.spin(...args))
+  assert(!wishes.say('slot'))
+  assert.equal(step(.2),'')
+})
+
+test('the room drop is silent in the wish rail even on the first walk',()=>{
+  const {step,sim,player,wishes,en}=rehearse()
+  for(let i=0;i<2;i++){
+    sim.started=true
+    player.x=9.1
+    sim.events.push({type:'drop'})
+    assert.equal(step(.4),'')
+    assert.equal(wishes.say('drop'),false)
+    assert.equal(step(1),'')
+    en()
+  }
+})
+
+test('the bottom of the cup has no dive cue to preempt a wish',()=>{
+  const {step,sim,player}=rehearse()
+  Object.assign(player,{platform:'floor',x:9.1})
+  sim.started=true
+  sim.events.push({type:'jump'})
+  assert.equal(step(.1),'一跃千里')
+  player.x=1.87
+  assert.equal(step(.12),'一跃千里')
+  assert.equal(step(1.84),'')
+})
+test('a movement wish yields to the playable jump lane and never reappears in flight',()=>{
+  for(const [platform,x] of [['east4',7.23],['west4',-7.23]]){
     const {step,sim,player,wishes}=rehearse()
     Object.assign(player,{platform,x:9.1})
     sim.started=true
-    sim.events.push({type:'drop'})
-    assert.equal(step(.1),'喜从天降')
+    sim.events.push({type:'jump'})
+    assert.equal(step(.1),'一跃千里')
     player.x=x
     assert.equal(step(.12),'')
     player.grounded=false

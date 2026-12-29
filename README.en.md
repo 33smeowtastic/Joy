@@ -2,7 +2,7 @@
 
 [中文](README.md) · [Code license](LICENSE) · [Bilingual asset notice](NOTICE.md) · [Changes](CHANGELOG.md)
 
-The Vat of Fermented Joy is a side-scrolling exploration game by Brothforge. As Meow-O crosses the brewery, the floor tilts underfoot. Barrels roll and lanterns swing. Players can leap between galleries, dive through the open top of the crystal to hunt for treasure, or shoot a hanging mechanism to enter SilverDemon or Glintile.
+The Vat of Fermented Joy is a side-scrolling exploration game by Brothforge. As Meow-O crosses the brewery, the floor tilts underfoot. Barrels roll and lanterns swing. Players can leap between galleries, dive through the open top of the crystal to hunt for treasure, or toss a coin at a hanging mechanism to enter SilverDemon or Glintile.
 
 This repository contains runtime modules, independent tests and an interactive **balance study**. The study draws a section through the same physical simulation used in the game. The production site, game artwork and soundtrack are separate. This checkout cannot build the full game.
 
@@ -34,6 +34,7 @@ The study reduces the swing when your system requests reduced motion. The top-ri
 
 - [Dynamics](web/dynamics.mjs) exposes `createDynamics()`. Its `step(dt, input)` method accepts elapsed seconds and advances a fixed-step simulation. The diagram reads `player`, `bodies`, `swings` and `angle` from that simulation.
 - The [entry boundary](web/membrane.mjs) and [vessel geometry](web/vessel.mjs) share opening dimensions. The [geometry fixture](tests/wine-geometry.mjs) calculates face normals directly without a model file.
+- The [coin simulation](web/coin-arc.mjs) uses the direction and length of the pull and the tilt of the floor to calculate the arc. The [dartboard](web/dartboard.mjs) scores the height at which the coin crosses its face. The interactive study focuses on balance and movement.
 - The [carousel](web/pendants.mjs), [companion](web/friend.mjs), [wishes](web/wishes.mjs), [camera](web/lens.mjs) and other 3D modules retain their game interfaces. Using the scene components requires your own compatible assets and page environment. Model scripts and art filenames in comments describe the source of those interfaces.
 - The [cross-site contract](web/veranda.mjs) ships with production pairing disabled. Its [tests](tests/site-door.test.mjs) use local responses. The example does not connect to other games or sites.
 - The local server and build command share a [static file list](scripts/example.mjs). Run `npm run check` to check modules, run the tests and generate `dist/`. You can also run `npm test` or `npm run build` separately.

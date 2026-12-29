@@ -13,12 +13,26 @@ export const platforms = Object.freeze([
   {id: 'east4',  kind: 'gallery', min: 5.6, max: 12.7, y: 8.419}
 ].map(deck => Object.freeze({...deck, z: 3.6})));
 
-const H = 1/120, GRAVITY = 9.81, JUMP_G = 20, EDGE = 12.3, LANE = 3.6, APRON = 5.25;
+// Frontmost brass is at z≈5.14 on the east gallery. Leave room for
+// the .25 m head probe while taking either drum from below.
+// The low brass foot of the left chest occupies the very end of west4.
+// Only its approach has a stop. The floor and lower gallery run underneath.
+const CHEST_STOP=-11.22, CHEST_CLEAR=7.43;
+const H = 1/120, GRAVITY = 9.81, JUMP_G = 20, EDGE = 12.3, LANE = 3.6, APRON = 5.44;
+// Feet at y, centre of the head at y+.70, radius .25. The deepest skirt
+// is .723 m below its deck. Keep a little daylight above the ears as the
+// player returns from the apron, including on the 1.759 m western tier.
+const HEADROOM = .70+.25+.75, PUSH_TIME = 16*H;
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const approach = (x, goal, max) => x + clamp(goal - x, -max, max);
 const smooth = t => (t = clamp(t, 0, 1), t*t*(3-2*t));
 const finite = (n, fallback = 0) => Number.isFinite(n) ? n : fallback;
-const supports = (deck, x) => x >= deck.min - .04 && x <= deck.max + .04;
+// Count the toe over a drum. The new, lower apex clears the ceiling
+// half a tick earlier, before the centre of the boot has cleared the rim.
+const supports = (deck, x) => {
+  const toe=deck.kind==='step'?.055:.04;
+  return x>=deck.min-toe && x<=deck.max+toe;
+};
 // A curved brass post projects 0.18 m into the inside of the gallery
 // at either end. Walk around its front, including the start of a jump.
 const galleryLane=(x,deck)=>deck?.kind==='gallery'?
@@ -57,7 +71,7 @@ function stroke(t) {
 // front keeps fruit and stoppers clear of the landing and follow lanes.
 const catchRail=Object.freeze({id:'catch',kind:'catch',min:-5.82,max:5.82,y:.028,z:5.46});
 // Paired copper end stops separate the small fruit run from both door
-// returns. Keep tall cargo outside the reach of the dock and the bow.
+// returns. Keep tall cargo outside the reach of the dock and the throwing hand.
 const barSpan=3.63, stopPair=.17;
 export const rails=Object.freeze([
   ...[[-12.32,-barSpan-stopPair],[-barSpan,barSpan],[barSpan+stopPair,12.32]].map(([min,max],i)=>Object.freeze({
@@ -65,7 +79,7 @@ export const rails=Object.freeze([
   })),
   ...platforms.filter(d=>d.kind==='gallery').map(d=>Object.freeze({
     id:d.id,kind:d.kind,z:2.65,y:d.y+.072,
-    min:d.id.startsWith('east') ? 6.8 : d.min+.38,
+    min:d.id==='west4' ? -11.29 : d.id.startsWith('east') ? 6.8 : d.min+.38,
     max:d.id.startsWith('west') ? -6.8 : d.max-.38
   })),catchRail]);
 
@@ -113,7 +127,7 @@ function newBodies() {
       add(rail,s*9.48,'orange',.87);
       add(rail,s*10.3,'bottle',.9);
       add(rail,s*10.83,high?'cup':'cork');
-      add(rail,s*11.72,high&&s<0?'bottle':'barrel',high ? .77:.64);
+      add(rail,rail.id==='west4'?-11.15:s*11.72,high&&s<0?'bottle':'barrel',high ? .77:.64);
     }
   }
   // Each strip is narrower than a pair of loads. Their order cannot reverse.
@@ -124,7 +138,8 @@ function newBodies() {
 export const hangers=Object.freeze([
   [-7.11,4.18,2.59,.882,'lamp'], [7.12,3.48,2.6,1.18,'bell'],
   [-7.15,7.699,2.58,1.16,'bell'], [7.14,7.699,2.62,1.42,'lamp'],
-  [-7.78,13.6,2.28,2.48,'lamp'], [7.66,13.6,2.36,2.28,'lamp'],
+  // Keep the shades above the fully open lid and the lifted coin sprays.
+  [-7.78,13.6,2.28,1.54,'lamp'], [7.66,13.6,2.36,1.43,'lamp'],
   [-9.43,13.6,2.23,1.76,'bell'], [9.52,13.6,2.46,1.3,'bell'],
   [-11.58,13.6,.91,2.24,'lamp'], [11.87,13.6,.86,1.34,'lamp']
 ].map(([x,y,z,length,kind])=>Object.freeze({x,y,z,length,kind})));
@@ -315,15 +330,15 @@ export function createDynamics({x=-11,y=0,face=1,reduced=false}={}) {
   };
   const home = {x,y,face};
   let airAccel=0, debt=0, elapsed=0, load=0, wave=0, buffered=0, jumpDown=false,
-    jumpHeld=false, coyote=0, flight=null, deck, departure=null, charge=0, scale=1;
+    jumpHeld=false, coyote=0, flight=null, deck, departure=null, charge=0, skidTime=0, scale=1;
   function place(point) {
-    const px = clamp(finite(point.x,-11),-EDGE,EDGE);
+    const px = clamp(finite(point.x,-11),point.y>=CHEST_CLEAR?CHEST_STOP:-EDGE,EDGE);
     deck = supportBelow(px,finite(point.y));
     Object.assign(player,{
       x:px,y:deck.y,z:galleryLane(px,deck),vx:0,vy:0,face:point.face<0?-1:1,
-      grounded:true,platform:deck.id,sliding:false,charged:false
+      grounded:true,platform:deck.id,sliding:false,sprinting:false,sprintBlocked:false,braced:false,charged:false
     });
-    buffered=coyote=charge=0;
+    buffered=coyote=charge=skidTime=0;
     flight = departure = null; sim.contact=null; sim.route="";
     delete player.touch;
   }
@@ -443,9 +458,9 @@ export function createDynamics({x=-11,y=0,face=1,reduced=false}={}) {
   }
   function surface(point) {
     deck=departure=null;
-    buffered=charge=coyote=0;
+    buffered=charge=coyote=skidTime=0;
     sim.contact=null;sim.route="out";
-    Object.assign(player,point,{sliding:false,charged:false,grounded:false,platform:null});
+    Object.assign(player,point,{sliding:false,sprinting:false,sprintBlocked:false,braced:false,charged:false,grounded:false,platform:null});
     delete player.touch;
     flight={route:'out',edge:point.edge,t:0,side:point.face,from:point.z,base:point.y,laneZ:point.z,
       carry:point.carry,arc:'return'};
@@ -459,9 +474,9 @@ export function createDynamics({x=-11,y=0,face=1,reduced=false}={}) {
     if(route){
       flight=launch(p,route);
       sim.route=route;
-      buffered=coyote=charge=0;
-      p.grounded=p.sliding=p.charged=false; p.platform=null; deck=null;
-      emit(route==='well'?'lift':'jump',p,.73);
+      buffered=coyote=charge=skidTime=0;
+      p.grounded=p.sprinting=p.sliding=p.charged=false; p.platform=null; deck=null;
+      emit('jump',p,.73);
       return;
     }
     sim.route="";
@@ -476,21 +491,27 @@ export function createDynamics({x=-11,y=0,face=1,reduced=false}={}) {
     // The taller west gallery leaves only 1.759 m between the drum lid and
     // upper gallery. Limit the apex so even the cat's ears clear its cornice.
     const ceiling = platforms.find(d => Math.sign(d.min)===side && d.y>high+.01);
-    const apex = Math.min(high+.52,(ceiling?.y ?? Infinity)-1.65);
+    const apex = Math.min(high+.52,(ceiling?.y ?? Infinity)-HEADROOM);
     const rise = apex-p.y;
     // The player can steer onto a drum after leaving the gallery. Allow
     // clearance for that intermediate level even when it starts off to one side.
     const lower=down ? platforms.findLast(d => Math.sign(d.min)===side && d.y<p.y-.2) : null;
+    // Clear the rolling fruit before entering the front trough. Include
+    // the heel radius and the farthest a slide can travel during the push.
+    // The ease ends before either drum, where the original low tuck is needed.
+    const reach=catchRail.max+.16+8.4*PUSH_TIME;
+    const trough=useApron&&p.y===0 ? 1-smooth((Math.abs(p.x)-reach)/.5) : 0;
+    const push=useApron ? .37+.18*trough : 0;
     flight = {
-      down, useApron, t:0, base:p.y, clear:high, from:p.z, laneZ:p.z,
-      lower:lower?.y ?? 0,
-      speed:Math.sqrt(2*JUMP_G*(rise-(useApron ? .37 : 0))),
+      down, useApron, trough, t:0, base:p.y, clear:high, from:p.z, laneZ:p.z,
+      lower:lower?.y ?? 0, lipSpeed:Math.sqrt(2*JUMP_G*(apex-high)),
+      speed:Math.sqrt(2*JUMP_G*(rise-push)),
       support:deck?.id
     };
     if (!down) emit(boost?'vault':'jump',p,boost?1:.55);
-    buffered=coyote=charge=0;
+    buffered=coyote=charge=skidTime=0;
     deck=null;
-    p.sliding=p.charged=false;
+    p.sprinting=p.sliding=p.charged=false;
     p.grounded=false;
     p.platform=null;
     p.vy=useApron ? 0 : flight.speed;
@@ -499,11 +520,14 @@ export function createDynamics({x=-11,y=0,face=1,reduced=false}={}) {
     const p=player, old=p.y, f=flight;
     if (f?.useApron) {
       f.t += H;
-      const duration = f.down ? .2 : .125;
+      const duration = f.down ? .2 : PUSH_TIME;
       if (f.t<=duration+1e-7) {
         const u=f.t/duration;
         p.z=f.from+(APRON-f.from)*smooth(u);
-        p.y=f.base+(f.down ? .1*Math.sin(u*Math.PI) : .37*u*u*u);
+        // A quadratic tuck clears the stoppers on the 13th substep.
+        // Its end speed matches the drum push, and the apex stays fixed.
+        const lift=.37*u+f.trough*(.55-.37*u);
+        p.y=f.base+(f.down ? .055*Math.sin(u*Math.PI) : lift*u*u);
         p.vy=(p.y-old)/H;
         if (u>=1-1e-7) p.vy=f.down ? -1.15 : f.speed;
         return;
@@ -514,21 +538,44 @@ export function createDynamics({x=-11,y=0,face=1,reduced=false}={}) {
       // entire silhouette is below the fascia, including the 0.75 m skirt.
       const t=f.t-.2;
       if (t<.39) {
-        p.y=f.base-1.64*smooth(t/.39);
+        p.y=f.base-HEADROOM*smooth(t/.39);
       } else {
         const u=(t-.39)/.19;
         p.z=APRON-(APRON-LANE)*smooth(u);
-        p.y=f.base-1.64-(f.base-1.64-f.lower)*u*u;
+        const room=f.base-HEADROOM-f.lower;
+        // Just six centimetres remain over the west drum. Lower the feet
+        // late so the landing still has a discernible impact and footfall.
+        p.y=f.base-HEADROOM-room*(room<.1?u**4:u*u);
       }
       p.vy=(p.y-old)/H;
     } else {
       p.y += (p.vy-.5*JUMP_G*H)*H;
       p.vy -= JUMP_G*H;
-      if (f?.useApron && (f.down ? p.y<=f.base-1.64 : p.y>=f.clear || p.vy<=0)) {
-        p.z=approach(p.z,LANE,H*8.8);
+      if (f?.useApron) {
+        if (f.down) {
+          if (p.y<=f.base-HEADROOM) p.z=approach(p.z,LANE,H*8.8);
+        } else {
+          // Horizontal clearance lasts from the upward lip crossing to the
+          // downward one. Integrating the vertical velocity gives a stable
+          // phase even when either crossing falls between solver ticks.
+          const over=(f.lipSpeed-p.vy)/JUMP_G;
+          const span=Math.min(.30,2*f.lipSpeed/JUMP_G);
+          p.z=APRON-(APRON-LANE)*smooth(over/span);
+        }
       }
     }
     if(f?.route)p.z=flightDepth(p,f,H);
+    if(f?.route==='drift'){
+      // A reversal can bring the head back to the brass post before the
+      // feet land. Keep the same clearance used by a gallery walker. Ease
+      // in just outside the lip so landing cannot introduce a depth step.
+      for(const d of platforms){
+        if(d.kind!=='gallery'||Math.sign(d.min)!==Math.sign(p.x))continue;
+        const past=Math.abs(p.x)-Math.min(Math.abs(d.min),Math.abs(d.max));
+        const reach=smooth((past+.36)/.32)*smooth((HEADROOM-Math.abs(p.y-d.y))/.55);
+        if(reach)p.z=Math.max(p.z,LANE+(galleryLane(p.x,d)-LANE)*reach);
+      }
+    }
     if (p.vy>0) return;
     const floor = supportBelow(p.x,old);
     if (p.y>floor.y || (f?.down && floor.id===f.support)) return;
@@ -542,18 +589,45 @@ export function createDynamics({x=-11,y=0,face=1,reduced=false}={}) {
     p.grounded=true;
     p.platform=floor.id;
   }
-  function moveCat(move,down) {
+  function moveCat(move,down,boost,autoRun) {
     const p=player,previousVX=p.vx;
     const slope=-Math.sin(sim.angle);
     if (move) p.face=Math.sign(move);
-    p.sliding=p.grounded && down && (Math.abs(p.vx)>.8 || move!==0 || Math.abs(slope)>.015);
+    // One push per contact, then coast. Down + jump still drops straight
+    // through the current deck. A tap never latches that modifier.
+    const begin=p.grounded && !p.sliding && (down || skidTime>0) && !buffered;
+    if (begin) {
+      skidTime=.41;
+      const side=Math.sign(move)|| (Math.abs(p.vx)>.44?Math.sign(p.vx):
+        Math.abs(slope)>.041*scale?Math.sign(slope):p.face);
+      if(!move)p.face=side;
+      if(p.vx*side>=-.35)p.vx=side*Math.min(8.4,Math.max(4.38,side*p.vx+1.92));
+    }
+    p.sliding=p.grounded && (down || skidTime>0);
+    p.sprinting=!!(p.grounded && boost && move && !p.sliding);
+    p.sprintBlocked=false;
+    skidTime=p.grounded?Math.max(0,skidTime-H):0;
     if (p.sliding) {
-      const a = (Math.sign(p.vx)===-Math.sign(move) ? 26 : 9)*move + 30*slope;
-      p.vx=clamp(approach(p.vx+H*a,0,1.15*H),-8.4,8.4);
+      // Steering brakes before reversing. A strong slope builds more speed
+      // than running, while open flats gradually absorb the initial push.
+      const brake=p.vx*move<0;
+      const drive=brake?26:9*(1-smooth((Math.abs(p.vx)-5.9)/.85));
+      const drag=down?.69:2.5;
+      p.vx=clamp(approach(p.vx+H*(drive*move+31*slope/scale),0,drag*H),-8.4,8.4);
     } else if (p.grounded) {
-      // Traction at rest is stronger than gravity, even at the mechanical stop.
-      const speed = move ? move*5.35+slope*6.1*Math.abs(move) : 0;
-      p.vx=approach(p.vx,speed,H*(move ? 29 : 37));
+      const target=move*(p.sprinting?6.16:2.87)+slope*(p.sprinting?4.4:3.15)*Math.abs(move);
+      const accel=!move?37:p.sprinting||p.vx*move<0?26:17.4;
+      p.vx=approach(p.vx,target,H*accel);
+      // Only a button-only stride protects the lip. Cap speed by the
+      // distance needed to brake, including when the tap ends mid-run.
+      // An explicit direction can still step off the same platform.
+      if (autoRun && p.sprinting && deck) {
+        const west=deck.y>=CHEST_CLEAR?CHEST_STOP:-EDGE;
+        const gap=move>0?Math.min(EDGE,deck.max-.075)-p.x:p.x-Math.max(west,deck.min+.075);
+        const limit=Math.sqrt(2*accel*Math.max(0,gap));
+        if(limit<.1){p.vx=0;p.sprinting=false;p.sprintBlocked=true;}
+        else if(p.vx*move>limit)p.vx=Math.sign(move)*limit;
+      }
     } else if(flight?.route){
       airSteer(p,flight,move,H);
     } else {
@@ -571,8 +645,11 @@ export function createDynamics({x=-11,y=0,face=1,reduced=false}={}) {
     if (coyote>0 && buffered>0) takeOff(move);
     buffered=Math.max(0,buffered-H);
     const prev=p.x, previous=sim.membrane?{x:p.x,y:p.y,z:p.z}:null;
-    p.x=clamp(p.x+H*p.vx,-EDGE,EDGE);
-    if (Math.abs(p.x)>=EDGE) p.vx=0;
+    const atop=p.y>=CHEST_CLEAR||!flight?.down&&flight?.clear>=8.419;
+    const west=atop?CHEST_STOP:-EDGE;
+    p.x=clamp(p.x+H*p.vx,west,EDGE);
+    p.braced=p.sliding&&(p.x<=west||p.x>=EDGE)
+    if (p.x<=west||p.x>=EDGE) {p.vx=0;p.sprinting=false;}
     // Catch the fascia only when approaching sideways on the inner lane.
     // This prevents steering back through an exposed edge after a missed jump.
     if (!deck && p.z<4.96) {
@@ -595,7 +672,7 @@ export function createDynamics({x=-11,y=0,face=1,reduced=false}={}) {
       // Non-launch falls follow a dry lane outside the walls.
       if(sim.membrane&&!flight?.route&&Math.abs(p.x)<5.56&&
           (p.y>3.81||p.y>3.1&&p.vy>2.1)&&
-          (!flight?.useApron||flight.down||flight.t>=.125-1e-7)){
+          (!flight?.useApron||flight.down||flight.t>=PUSH_TIME-1e-7)){
         if(flight?.down)p.vy=Math.min(0,p.vy);
         sim.route='drift';
         flight={route:'drift',t:0,side:Math.sign(p.x),base:p.y,from:p.z,laneZ:p.z};
@@ -614,7 +691,7 @@ export function createDynamics({x=-11,y=0,face=1,reduced=false}={}) {
     }
     // The opening is a separate plane above the wine. Only jumping over
     // the actual rotating lip arms a descending strike on this flight.
-    if(previous&&flight?.arc==='surface'&&!flight.abort){
+    if(previous&&flight?.route==='rim'&&flight.arc==='surface'&&!flight.abort){
       if(!flight.admitted)flight.admitted=sim.membrane.throughRim(previous,p)
       if(flight.admitted){
         const hit=sim.membrane.intersect(previous,p,sim.liquid,0,true)
@@ -647,7 +724,8 @@ export function createDynamics({x=-11,y=0,face=1,reduced=false}={}) {
       jumpDown=Boolean(input.down);
     }
     jumpHeld=Boolean(input.jump);
-    if (axis || input.jump || input.down || input.action) sim.started=true;
+    if (input.slideTap && player.grounded && !input.jump) skidTime=.41;
+    if (axis || input.jump || input.down || input.slideTap || input.action) sim.started=true;
     const before=sim.time;
     debt+=clamp(finite(dt),0,.125);
     while (debt>=H-1e-9) {
@@ -655,7 +733,7 @@ export function createDynamics({x=-11,y=0,face=1,reduced=false}={}) {
       sim.time+=H;
       if (!sim.started) { pendulums(swings,sim,0,0,emit); continue; }
       balance();
-      if(!sim.contact)moveCat(axis,Boolean(input.down));
+      if(!sim.contact)moveCat(axis,Boolean(input.down),input.boost,input.autoRun);
     }
     sim.flightStep=Math.max(0,(sim.contact?.impactTime??sim.time)-before);
     return sim;

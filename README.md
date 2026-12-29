@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [代码许可](LICENSE) · [中英文素材声明](NOTICE.md) · [变更记录](CHANGELOG.md)
 
-快乐发酵池是骨汤造物所的一款横向探索游戏。黑猫 Meow-O 走向酒坊的一侧，地板就会下沉，桶和酒瓶开始滚动，悬灯跟着摆动。玩家可以跃过回廊、从酒晶顶端跳入酒液寻宝，也能射中吊轨上的机关，进入银翼恶魔整理货架或点灯匣。
+快乐发酵池是骨汤造物所的一款横向探索游戏。黑猫 Meow-O 走向酒坊的一侧，地板就会下沉，桶和酒瓶开始滚动，悬灯跟着摆动。玩家可以跃过回廊、从酒晶顶端跳入酒液寻宝，也能向吊轨投掷硬币，击中机关后进入银翼恶魔整理货架或点灯匣。
 
 这个仓库提供游戏的运行模块、独立测试和可操作的**平衡实验**。实验用剖面图呈现同一套物理计算。它不包含完整网站、游戏美术或音轨，不能直接构建线上游戏。
 
@@ -34,6 +34,7 @@ npm start
 
 - [动力学](web/dynamics.mjs) 中的 `createDynamics()` 返回模拟对象。`step(dt, input)` 以秒为单位接收经过的时间，内部按固定步长更新。`player`、`bodies`、`swings` 和 `angle` 是示例的读数来源。
 - [入酒边界](web/membrane.mjs) 和 [酒晶几何](web/vessel.mjs) 采用同一组开口参数。[几何测试](tests/wine-geometry.mjs) 直接计算平面法线，无需三维模型。
+- [硬币轨迹](web/coin-arc.mjs) 根据拉动方向、力度和地板倾角计算投掷弧线。[飞镖靶](web/dartboard.mjs) 按硬币穿过靶面时的高度计环。示例剖面只演示平衡与移动。
 - [吊轨](web/pendants.mjs)、[伙伴](web/friend.mjs)、[祝词](web/wishes.mjs)、[镜头](web/lens.mjs) 与其他三维模块保留游戏接口。调用场景组件需要自行提供匹配的资源和页面环境。源码注释中的建模脚本及资源名仅说明接口来源。
 - [跨站约定](web/veranda.mjs) 没有启用线上配对。[配对测试](tests/site-door.test.mjs) 使用本地响应。示例不连接其他游戏或网站。
 - [静态示例文件表](scripts/example.mjs) 供本机服务器和构建命令共同使用。`npm run check` 检查模块、运行测试并生成 `dist/`。也可以单独运行 `npm test` 或 `npm run build`。

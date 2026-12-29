@@ -64,7 +64,7 @@ export function createHunt(){
   }
 
   // Lock one point at the first warning. The star draws back to show its
-  // heading and commits to the same ray even if the swimmer changes depth.
+  // heading and commits to the same ray even if the swimmer dodges.
   function warn(p,reduced){
     const e=enemy
     e.aimX=p.x;e.aimY=p.y;e.aimZ=p.z

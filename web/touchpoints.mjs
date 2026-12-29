@@ -1,6 +1,6 @@
 // Disambiguate small projected targets using their own on-screen centre and
 // half-height. At portrait overview a cup, winch and coffin can be just 20 px
-// apart. The bow's generous auto-aim is separate from direct manipulation.
+// apart. The toss uses its own arc, never these pointer regions.
 export function objectAt(room,x,y,launchable){
   const {rig,project}=room
   let nearest=null,score=1

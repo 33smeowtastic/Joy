@@ -181,8 +181,8 @@ export function createPendants(sceneRoot,{tick=()=>{},modules=MODULES}={}) {
   function yieldTrack(route,p,dt,reduced,move){
     if(!p||route!=='drift'){flight=null;return}
     if(flight?.route!==route){
-      // Only a dry fall crosses the chain race. The two fountain arcs
-      // run inside it and a gallery leap clears it from above.
+      // Only a dry fall crosses the chain race. A dive from either
+      // upper gallery clears the rail from above.
       flight={route,t:0,from:3.6};
     }
     flight.laneZ=p.z;
@@ -326,6 +326,7 @@ export function createPendants(sceneRoot,{tick=()=>{},modules=MODULES}={}) {
       p.payload.rotation.y = p.yaw;
       p.paint(active ? opening : 0);
       p.target.mountX=x;
+      p.target.mountY=TOP-home;
       p.target.x = x + length*Math.sin(p.roll);
       p.target.y = TOP - length*Math.cos(p.roll);
       p.target.z = z;
