@@ -131,7 +131,7 @@ export function createChrome({room,toss,menu,canvas,t}){
   }
   addEventListener('resize',()=>{band=null})
   const cancel=e=>{e.preventDefault();e.stopImmediatePropagation()}
-  const remember=e=>{compat={x:e.clientX,y:e.clientY,at:performance.now()}}
+  const remember=e=>{compat={id:e.pointerId,x:e.clientX,y:e.clientY,at:performance.now()}}
   addEventListener('pointerdown',e=>{
     if(menu.open||waiting()||e.button!==0)return
     compat=null
@@ -190,9 +190,10 @@ export function createChrome({room,toss,menu,canvas,t}){
   addEventListener('click',e=>{
     if(hit(e.target,'#hud [inert]'))return cancel(e)
     if(!compat||!e.detail)return
-    const {x,y,at}=compat
+    const {id,x,y,at}=compat
     compat=null
-    if(performance.now()-at<950&&Math.hypot(e.clientX-x,e.clientY-y)<34)cancel(e)
+    const sameTouch=e.pointerType==='touch'&&e.pointerId===id
+    if(sameTouch||performance.now()-at<950&&Math.hypot(e.clientX-x,e.clientY-y)<34)cancel(e)
   },true)
   addEventListener('pointermove',e=>{
     if(e.pointerType!=='mouse'||e.buttons||menu.open||waiting()||clean||playing.size)return
@@ -221,7 +222,9 @@ export function createChrome({room,toss,menu,canvas,t}){
   })
   function reset(){
     ignored.clear();playing.clear();mouse=false
-    press=compat=null;guard=0;band=null
+    // Opening a game can hide this tab between pointerup and its native
+    // click. Keep that one duplicate blocked until click or a new press.
+    press=null;guard=0;band=null
   }
   addEventListener('blur',reset)
   addEventListener('pagehide',reset)

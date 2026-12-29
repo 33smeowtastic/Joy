@@ -31,7 +31,7 @@ function rig(t,resume=false,sim){
     return nodes.get(id)
   }
   const doc={hidden:false,activeElement:null,addEventListener:listen,getElementById:el}
-  const globals={window:{addEventListener:listen},addEventListener:listen,navigator,document:doc,
+  const globals={window:{addEventListener:listen},addEventListener:listen,navigator,document:doc,matchMedia:()=>({matches:true}),
     performance:{now:()=>status.ms},innerWidth:390,innerHeight:844}
   for(const [key,value] of Object.entries(globals)){
     const saved=Object.getOwnPropertyDescriptor(globalThis,key)
@@ -64,6 +64,34 @@ function rig(t,resume=false,sim){
   }
   return {input,crossing,view,events,doc,menu,el,key,read,status,pad,touch,pointer:touch}
 }
+
+test('a foreground change between touch release and click opens a game only once',async t=>{
+  const {doc,events,el,menu,status}=rig(t)
+  const {createChrome}=await import('../web/chrome.mjs')
+  const visit=Object.assign(el('visit'),{
+    dataset:{key:'game'},isConnected:true,contains:n=>n===visit,
+    closest:selector=>selector.includes('#visit')?visit:null
+  })
+  doc.body={classList:{contains:()=>false}}
+  doc.querySelector=()=>el('header')
+  doc.elementFromPoint=()=>visit
+  menu.contains=()=>false
+  createChrome({room:{},menu,canvas:el('world')})
+  const tap={target:visit,pointerType:'touch',pointerId:5,isPrimary:true,button:0,clientX:195,clientY:224.5}
+  for(const gap of [20,1800]){
+    events.pointerdown(tap)
+    events.pointerup({...tap,type:'pointerup'})
+    doc.hidden=true
+    events.visibilitychange()
+    status.ms+=gap
+    let blocked=false
+    events.click({...tap,clientY:225,detail:1,preventDefault:noop,stopImmediatePropagation(){blocked=true}})
+    assert(blocked)
+    doc.hidden=false
+    events.visibilitychange()
+  }
+  assert.deepEqual(status.clicked,['visit','visit'])
+})
 
 test('at the right wall, thumb jitter on the first few pixels cannot change the final pull',t=>{
   const {touch,read,status,view}=rig(t)
