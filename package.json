@@ -1,6 +1,6 @@
 {
   "name": "@brothforge/joy",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "The Vat of Fermented Joy – mechanics and a self-contained balance study",
