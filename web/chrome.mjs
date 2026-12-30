@@ -7,7 +7,7 @@ const inFrame='#hud > .rim, #hud > #legal'
 const inPlay='#actions, #visit, #closed, #tip'
 const setHidden=(node,hide)=>{if(node.inert!==hide)node.inert=hide}
 
-export function createChrome({room,toss,menu,canvas,t}){
+export function createChrome({room,toss,menu,canvas,t,holdingFrame=()=>false}){
   const {sim,view,crossing,rig,actors}=room
   const head=document.querySelector('#hud > .rim'),foot=$('legal')
   const visit=$('visit'),lock=$('closed'),tip=$('tip'),msg=$('message')
@@ -73,7 +73,9 @@ export function createChrome({room,toss,menu,canvas,t}){
     const now=performance.now()
     const held=press||protectedFocus(head)||protectedFocus(foot)||
       pointed($('tools'))||pointed(head.firstElementChild)||pointed(foot)
-    const on=!clean&&(!film&&!moving||explicit)&&!!(held||expires>now)
+    // An open toolbar lives outside the playing surface. Stay reachable
+    // after touch focus moves to it, even if the idle timer expires.
+    const on=!clean&&(holdingFrame()||(!film&&!moving||explicit)&&!!(held||expires>now))
     frame(on)
     const manual=clean&&!touch&&!mobile.matches&&!actions.matches(':active')
     setHidden(actions,manual)
@@ -207,7 +209,7 @@ export function createChrome({room,toss,menu,canvas,t}){
   },{passive:true})
   addEventListener('keydown',e=>{
     if(waiting()||e.isComposing||e.keyCode===229||e.ctrlKey||e.metaKey||e.altKey)return
-    if(menu.open)return
+    if(menu.open||holdingFrame())return
     if(e.code==='Tab'){
       if(clean)toggle(false)
       reveal(6000)

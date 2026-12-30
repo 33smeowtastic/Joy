@@ -151,7 +151,9 @@ export function createFraming(camera,sim,rig,port,reduced=false,calm=false){
   const view={wide:false,aim:false,intro:reduced||calm?7:0,scope:0,inspect:false,calm,
     goal:0,zoom:0,zoomAge:0,assist:0,wet:0,cross:0,dial,home,focus:0}
   const counter=counterView(),panShot=createShotPan(camera,sim,view,rig)
-  let rimAge=0,shoulder=0,approach=0,shift=0,lip=0,exitSide=0
+  const threshold=port.id==='lower14'||port.id==='lower0'
+  let entryRate
+  let rimAge=0,shoulder=0,approach=0,shift,lip=0,exitSide=0
   let focus=0,tilt=0,sink=0,run=0,roll=0,jump=0
   let pullVelocity=0,panVelocity=0,release=1,afterThrow=0
   const pairLook=new T.Vector3(),pairEye=new T.Vector3()
@@ -200,10 +202,13 @@ export function createFraming(camera,sim,rig,port,reduced=false,calm=false){
     if(!assist&&focus<.01)holding=null
     view.zoomAge=Math.max(0,view.zoomAge-dt)
     view.zoom=glide(view.zoom,view.goal,less?20:steady?5:10.5,dt)
-    if(sim.started)view.intro=Math.max(1.52,view.intro)
-    // Keep the establishing shot, then spend more of the first few
-    // seconds following the visitor at the actual door.
-    view.intro+=dt*(sim.started?4.83:1.37)
+    // Yield the opening dolly to a stride or turn at the sill. A faster
+    // pan toward centre can carry the paws opposite the requested step.
+    // Ease back into the shot after stopping or leaving the threshold.
+    if(threshold&&sim.started&&view.intro<5.8&&p.grounded&&p.vx&&Math.abs(p.x-port.x)<1.3)entryRate=.04
+    else if(entryRate!==undefined)entryRate=glide(entryRate,4.83,5.5,dt)
+    else if(sim.started)view.intro=Math.max(1.52,view.intro)
+    view.intro+=dt*(sim.started?entryRate??4.83:1.37)
     if(less||steady)view.intro=Math.max(view.intro,8)
     // Exact damped travel: grabbing or releasing the coin mid-motion
     // preserves velocity. A distant side pendant on a phone used to halve
@@ -255,8 +260,18 @@ export function createFraming(camera,sim,rig,port,reduced=false,calm=false){
     const narrow=1-smoothstep(base*span*aspect,2.47,3.46)
     const shoulderRoom=lerp(.133*lip,.373,narrow)
     const offsetX=clamp(gap,-1,1)*beside*shoulderRoom*(1-run)
+    // The companion is already standing at the door on the first frame.
+    // Prime the pair's offset before an immediate step on a narrow phone.
+    if(shift===undefined){
+      shift=threshold&&!sim.started?offsetX:0
+      follow.x+=shift
+    }
     shift=glide(shift,offsetX,6,dt)
-    const tx=clamp(p.x+lead*(steady?.111:portrait?.141:.198)+shift,-11.92,11.92)
+    // Keep the walking lead shorter than the tracking lag. Otherwise the
+    // lens passes the paws on the first stride and makes left look right.
+    // The existing jump blend restores the longer sightline in the air.
+    const leadTime=lerp(1/30,steady?.111:portrait?.141:.198,smoothstep(jump,0,.45))
+    const tx=clamp(p.x+lead*leadTime+shift,-11.92,11.92)
     if(view.returning){
       // The swimmer used a level eye. Release the old crane's roll and
       // reacquire the moving dry deck through the same physical angle.
@@ -330,7 +345,13 @@ export function createFraming(camera,sim,rig,port,reduced=false,calm=false){
     // On tall screens the neck and the pit set the vertical limits. Set a
     // soft pan stop on the chosen door side to keep the walking lane in shot.
     const gateMargin=lerp(.309,.456,Math.max(smootherstep(sweep,.084,.77),view.scope))
-    const roomX=Math.max(.27,(z-p.z)*span*aspect*gateMargin-.14-Math.abs(roll*(h-p.y)))
+    // Leave a fraction of a stride either side of the portrait pan stop.
+    const stride=threshold?sweep*clamp((Math.abs(p.x)-Math.abs(port.x))*.64,-.33,.33):0
+    // The rolling rail can move the paws toward, as well as away from,
+    // the portrait edge. Compensate in the matching direction at entry.
+    const bank=roll*(h-p.y)
+    const marginX=threshold?lerp(Math.abs(bank),Math.sign(port.x)*bank,smootherstep(sweep,0,.12)):Math.abs(bank)
+    const roomX=Math.max(.27,(z-p.z)*span*aspect*gateMargin-.14-marginX+stride)
     const x=portrait&&wide>.01?clamp(centreX,p.x-roomX,p.x+roomX):centreX
     aim.set(x,h,lerp(lerp(follow.z,pivot,focus),.2,wide))
     const dockView=berth*(1-focus)*(1-wide)
